@@ -30,7 +30,10 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 
 /* Pantalla remota */
 .stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative;padding:4px 10px}
-canvas{display:block;border-radius:14px;background:#000;touch-action:none;box-shadow:0 0 0 1px var(--line)}
+.surface{position:relative;width:180px;height:390px;border-radius:14px;overflow:hidden;background:#000;
+  box-shadow:0 0 0 1px var(--line);touch-action:none;user-select:none;-webkit-user-select:none}
+.surface canvas,.surface video{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;object-fit:fill}
+.surface [hidden]{display:none}
 .empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--mute);font-size:14px;text-align:center;padding:24px;pointer-events:none}
 .spinner{width:26px;height:26px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--acc);animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -41,6 +44,9 @@ canvas{display:block;border-radius:14px;background:#000;touch-action:none;box-sh
 /* Panel de herramientas */
 .drawer{display:none;grid-template-columns:repeat(4,1fr);gap:8px;padding:8px 12px 4px}
 .drawer.open{display:grid}
+.quality{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,1fr);background:var(--panel);border-radius:14px;padding:4px;gap:4px}
+.quality button{height:38px;border-radius:10px;font-size:13px;font-weight:600;color:var(--mute)}
+.quality button[aria-pressed=true]{background:var(--acc);color:#0d0f12}
 .tool{background:var(--panel);border-radius:14px;padding:10px 2px;font-size:11.5px;white-space:nowrap;color:var(--txt);
   display:flex;flex-direction:column;align-items:center;gap:5px;min-height:62px;justify-content:center}
 .tool svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -89,11 +95,19 @@ canvas{display:block;border-radius:14px;background:#000;touch-action:none;box-sh
 </div>
 
 <div class="stage" id="stage">
-  <canvas id="screen" width="9" height="16"></canvas>
+  <div class="surface" id="surface">
+    <canvas id="screen" width="9" height="16"></canvas>
+    <video id="video" muted playsinline autoplay disablepictureinpicture disableremoteplayback hidden></video>
+  </div>
   <div class="empty" id="empty"><div class="spinner"></div><div id="emptyText">Esperando la imagen del celular…</div></div>
 </div>
 
 <div class="drawer" id="drawer">
+  <div class="quality" id="quality" role="group" aria-label="Calidad">
+    <button data-q="fluida" aria-pressed="false">Fluida</button>
+    <button data-q="equilibrada" aria-pressed="false">Equilibrada</button>
+    <button data-q="maxima" aria-pressed="false">Máxima</button>
+  </div>
   <button class="tool" data-k="notifications"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>Notificaciones</button>
   <button class="tool" data-k="quick"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg>Ajustes rápidos</button>
   <button class="tool" data-k="volup"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9v6M14 12h6"/></svg>Vol +</button>
@@ -132,10 +146,11 @@ canvas{display:block;border-radius:14px;background:#000;touch-action:none;box-sh
 <script>
 (() => {
   const $ = id => document.getElementById(id);
-  const canvas = $('screen'), ctx = canvas.getContext('2d');
-  const stage = $('stage');
+  const canvas = $('screen'), ctx = canvas.getContext('2d'), video = $('video');
+  const surface = $('surface'), stage = $('stage');
   let ws = null, authed = false, pin = sessionStorage.getItem('pin') || '';
-  let retry = 0, retryTimer = null, frameW = 0, frameH = 0, rendering = false;
+  let retry = 0, retryTimer = null;
+  let mode = null, frameW = 0, frameH = 0, frames = 0, fps = 0;
 
   // ---------- Estado y avisos ----------
   function setStatus(text, kind) {
@@ -151,6 +166,179 @@ canvas{display:block;border-radius:14px;background:#000;touch-action:none;box-sh
     $('login').hidden = false; $('loginMsg').textContent = msg || '';
     $('go').disabled = false; setTimeout(() => $('pin').focus(), 50);
   }
+  setInterval(() => {
+    fps = frames; frames = 0;
+    if (authed) setStatus(`${mode === 'h264' ? 'Video' : 'Imágenes'} · ${fps} fps`, 'ok');
+  }, 1000);
+
+  // ---------- Reproductor H.264 (empaqueta en fMP4 y reproduce con Media Source) ----------
+  const MS = window.ManagedMediaSource || window.MediaSource;
+  const canVideo = !!MS && typeof MS.isTypeSupported === 'function' &&
+    MS.isTypeSupported('video/mp4; codecs="avc1.64002A"');
+
+  const H264 = (() => {
+    const TS = 90000;
+    let ms = null, sb = null, ops = [], sps = null, pps = null, w = 0, h = 0;
+    let seq = 1, dts = 0, lastArrival = 0, waitKey = true;
+    let broken = !canVideo;
+
+    const bytes = x => x instanceof Uint8Array ? x : new Uint8Array(x);
+    const u32 = n => [n >>> 24 & 255, n >>> 16 & 255, n >>> 8 & 255, n & 255];
+    const u16 = n => [n >> 8 & 255, n & 255];
+    const u64 = n => [...u32(Math.floor(n / 4294967296)), ...u32(n % 4294967296)];
+    const str = s => [...s].map(c => c.charCodeAt(0));
+    const zeros = n => new Uint8Array(n);
+    function box(type, ...parts) {
+      parts = parts.map(bytes);
+      const len = parts.reduce((a, p) => a + p.length, 8);
+      const out = new Uint8Array(len);
+      out.set(u32(len), 0); out.set(str(type), 4);
+      let o = 8; for (const p of parts) { out.set(p, o); o += p.length; }
+      return out;
+    }
+    const fbox = (type, ver, flags, ...parts) => box(type, [ver, flags >> 16 & 255, flags >> 8 & 255, flags & 255], ...parts);
+    const concat = (...arr) => { const out = new Uint8Array(arr.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of arr) { out.set(p, o); o += p.length; } return out; };
+    const MATRIX = [0,1,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,1,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 0x40,0,0,0];
+
+    function initSegment() {
+      const ftyp = box('ftyp', str('isom'), u32(0x200), str('isom'), str('iso2'), str('avc1'), str('mp41'));
+      const mvhd = fbox('mvhd', 0, 0, u32(0), u32(0), u32(1000), u32(0), u32(0x00010000), u16(0x0100), zeros(10), MATRIX, zeros(24), u32(2));
+      const tkhd = fbox('tkhd', 0, 3, u32(0), u32(0), u32(1), u32(0), u32(0), zeros(8), u16(0), u16(0), u16(0), u16(0), MATRIX, u32(w * 65536), u32(h * 65536));
+      const mdhd = fbox('mdhd', 0, 0, u32(0), u32(0), u32(TS), u32(0), u16(0x55c4), u16(0));
+      const hdlr = fbox('hdlr', 0, 0, u32(0), str('vide'), zeros(12), str('VideoHandler'), [0]);
+      const vmhd = fbox('vmhd', 0, 1, zeros(8));
+      const dinf = box('dinf', fbox('dref', 0, 0, u32(1), fbox('url ', 0, 1)));
+      const avcC = box('avcC', [1, sps[1], sps[2], sps[3], 0xff, 0xe1], u16(sps.length), sps, [1], u16(pps.length), pps);
+      const avc1 = box('avc1', zeros(6), u16(1), zeros(16), u16(w), u16(h), u32(0x00480000), u32(0x00480000), u32(0), u16(1), zeros(32), u16(0x18), u16(0xffff), avcC);
+      const stbl = box('stbl', fbox('stsd', 0, 0, u32(1), avc1), fbox('stts', 0, 0, u32(0)), fbox('stsc', 0, 0, u32(0)),
+        fbox('stsz', 0, 0, u32(0), u32(0)), fbox('stco', 0, 0, u32(0)));
+      const trak = box('trak', tkhd, box('mdia', mdhd, hdlr, box('minf', vmhd, dinf, stbl)));
+      const mvex = box('mvex', fbox('trex', 0, 0, u32(1), u32(1), u32(0), u32(0), u32(0)));
+      return concat(ftyp, box('moov', mvhd, trak, mvex)); // duración 0 = transmisión en vivo
+    }
+
+    function fragment(sample, key, t, dur) {
+      const trun = fbox('trun', 0, 0x000701, u32(1), u32(0), u32(dur), u32(sample.length), u32(key ? 0x02000000 : 0x01010000));
+      const moof = box('moof', fbox('mfhd', 0, 0, u32(seq++)), box('traf', fbox('tfhd', 0, 0x020000, u32(1)), fbox('tfdt', 1, 0, u64(t)), trun));
+      moof.set(u32(moof.length + 8), moof.length - trun.length + 16); // data_offset
+      return concat(moof, box('mdat', sample));
+    }
+
+    function nals(b) {
+      const out = []; let i = 0, start = -1; const n = b.length;
+      while (i + 2 < n) {
+        if (b[i] === 0 && b[i + 1] === 0 && b[i + 2] === 1) {
+          if (start >= 0) { let end = i; while (end > start && b[end - 1] === 0) end--; out.push(b.subarray(start, end)); }
+          i += 3; start = i;
+        } else i++;
+      }
+      if (start >= 0 && start < n) out.push(b.subarray(start));
+      return out;
+    }
+
+    function takeParams(units) {
+      for (const u of units) { const t = u[0] & 31; if (t === 7) sps = u.slice(); else if (t === 8) pps = u.slice(); }
+      if (sps && pps && !ms) open();
+    }
+
+    function open() {
+      ms = new MS();
+      const current = ms;
+      video.disableRemotePlayback = true;
+      video.src = URL.createObjectURL(ms);
+      ms.addEventListener('sourceopen', () => {
+        if (current !== ms) return;
+        const codec = 'avc1.' + [sps[1], sps[2], sps[3]].map(v => v.toString(16).padStart(2, '0')).join('');
+        try { sb = ms.addSourceBuffer(`video/mp4; codecs="${codec}"`); } catch (e) { return fail(); }
+        sb.mode = 'segments';
+        sb.addEventListener('updateend', () => { sync(); pump(); });
+        sb.addEventListener('error', fail);
+        ops.unshift(initSegment());
+        pump();
+      }, { once: true });
+      video.play().catch(() => {});
+    }
+
+    function pump() {
+      if (!sb || sb.updating || !ops.length) return;
+      const op = ops.shift();
+      try {
+        if (op.remove) sb.remove(op.remove[0], op.remove[1]);
+        else sb.appendBuffer(op);
+      } catch (e) {
+        if (e.name === 'QuotaExceededError') { ops = []; trim(true); requestKey(); }
+        else fail();
+      }
+    }
+
+    function requestKey() { waitKey = true; send({ t: 'keyreq' }); }
+
+    // Mantiene la reproducción pegada al último fotograma recibido (latencia mínima).
+    function sync() {
+      if (!sb) return;
+      try {
+        const b = sb.buffered; if (!b.length) return;
+        const start = b.start(b.length - 1), end = b.end(b.length - 1);
+        if (video.currentTime < start || end - video.currentTime > 0.2) video.currentTime = Math.max(start, end - 0.03);
+        if (video.paused) video.play().catch(() => {});
+      } catch (e) {}
+    }
+    function trim(all) {
+      if (!sb) return;
+      try {
+        const b = sb.buffered; if (!b.length) return;
+        const upTo = all ? video.currentTime - 0.5 : video.currentTime - 4;
+        if (upTo - b.start(0) > (all ? 0.1 : 6)) ops.unshift({ remove: [0, upTo] });
+      } catch (e) {}
+      pump();
+    }
+    setInterval(sync, 100);
+    setInterval(() => trim(false), 3000);
+
+    function fail() {
+      if (broken) return;
+      broken = true; teardown();
+      send({ t: 'caps', h264: false });
+      toast('Este navegador no reproduce el video en vivo; se usa el modo de imágenes');
+    }
+
+    function teardown() {
+      const old = ms; ms = null; sb = null; ops = [];
+      if (old) { try { if (old.readyState === 'open') old.endOfStream(); } catch (e) {} }
+      if (video.getAttribute('src')) { URL.revokeObjectURL(video.src); video.removeAttribute('src'); try { video.load(); } catch (e) {} }
+    }
+
+    return {
+      get usable() { return !broken; },
+      reset(width, height) { teardown(); w = width; h = height; sps = pps = null; waitKey = true; seq = 1; dts = 0; lastArrival = 0; },
+      stop: teardown,
+      config(data) { takeParams(nals(data)); },
+      frame(data, key) {
+        if (broken) return;
+        const units = nals(data);
+        if (key) takeParams(units);
+        if (waitKey && !key) return;
+        waitKey = false;
+        const slices = units.filter(u => { const t = u[0] & 31; return t !== 7 && t !== 8 && t !== 9; });
+        if (!slices.length) return;
+        const sample = new Uint8Array(slices.reduce((a, u) => a + 4 + u.length, 0));
+        let o = 0; for (const u of slices) { sample.set(u32(u.length), o); sample.set(u, o + 4); o += 4 + u.length; }
+        const now = performance.now();
+        // Duración = intervalo real entre fotogramas, con tope de ~1/30 s: tras una pausa no se acumula retraso.
+        const dur = Math.round(Math.min(0.034, Math.max(1 / 240, lastArrival ? (now - lastArrival) / 1000 : 1 / 60)) * TS);
+        lastArrival = now;
+        ops.push(fragment(sample, key, dts, dur)); dts += dur;
+        if (ops.length > 90) { ops = ops.filter(op => op.remove); requestKey(); return; } // red o equipo saturado
+        pump();
+        if (!video.requestVideoFrameCallback) frames++;
+      },
+    };
+  })();
+
+  if (video.requestVideoFrameCallback) {
+    const onVideoFrame = () => { frames++; video.requestVideoFrameCallback(onVideoFrame); };
+    video.requestVideoFrameCallback(onVideoFrame);
+  }
 
   // ---------- Conexión ----------
   function connect() {
@@ -158,11 +346,13 @@ canvas{display:block;border-radius:14px;background:#000;touch-action:none;box-sh
     if (ws) { ws.onclose = null; try { ws.close(); } catch (e) {} }
     setStatus('Conectando…');
     ws = new WebSocket(`ws://${location.host}/ws`);
-    ws.binaryType = 'blob';
-    ws.onopen = () => { retry = 0; send({ t: 'auth', pin }); };
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => { retry = 0; send({ t: 'auth', pin, h264: H264.usable }); };
     ws.onmessage = e => {
       if (typeof e.data === 'string') return onText(JSON.parse(e.data));
-      drawFrame(e.data);
+      const b = new Uint8Array(e.data), type = b[0], payload = b.subarray(1);
+      if (type === 0) drawJpeg(payload);
+      else if (mode === 'h264') type === 1 ? H264.config(payload) : H264.frame(payload, type === 2);
     };
     ws.onclose = () => {
       authed = false;
@@ -183,36 +373,46 @@ canvas{display:block;border-radius:14px;background:#000;touch-action:none;box-sh
         ws.onclose = null; ws.close(); showLogin(m.msg);
         setStatus('PIN requerido', 'bad');
       }
+    } else if (m.t === 'mode') {
+      setMode(m);
     } else if (m.t === 'err') {
       toast(m.msg);
     }
   }
 
-  // ---------- Imagen ----------
-  // El servidor envía un fotograma y espera "ack" antes del siguiente (control de flujo).
-  let queued = null;
-  async function drawFrame(blob) {
-    if (rendering) { queued = blob; return; }
+  function setMode(m) {
+    mode = m.m; frameW = m.w; frameH = m.h; fit();
+    document.querySelectorAll('[data-q]').forEach(b => b.setAttribute('aria-pressed', b.dataset.q === m.q));
+    const isVideo = mode === 'h264';
+    video.hidden = !isVideo; canvas.hidden = isVideo;
+    if (isVideo) H264.reset(m.w, m.h); else H264.stop();
+    $('empty').style.display = '';
+  }
+
+  // ---------- Modo imágenes (respaldo) ----------
+  let rendering = false, queued = null;
+  async function drawJpeg(data) {
+    if (rendering) { queued = data; return; }
     rendering = true;
     try {
-      const bmp = await createImageBitmap(blob);
-      if (bmp.width !== frameW || bmp.height !== frameH) {
-        frameW = canvas.width = bmp.width; frameH = canvas.height = bmp.height; fit();
-      }
+      const bmp = await createImageBitmap(new Blob([data], { type: 'image/jpeg' }));
+      if (canvas.width !== bmp.width || canvas.height !== bmp.height) { canvas.width = bmp.width; canvas.height = bmp.height; }
       ctx.drawImage(bmp, 0, 0); bmp.close && bmp.close();
+      frames++;
       $('empty').style.display = 'none';
     } catch (e) {}
     rendering = false;
     send({ t: 'ack' });
-    if (queued) { const next = queued; queued = null; drawFrame(next); }
+    if (queued) { const next = queued; queued = null; drawJpeg(next); }
   }
+  video.addEventListener('playing', () => { $('empty').style.display = 'none'; });
+
   function fit() {
     if (!frameW) return;
     const r = stage.getBoundingClientRect();
-    const maxW = r.width - 20, maxH = r.height - 8;
-    const s = Math.min(maxW / frameW, maxH / frameH);
-    canvas.style.width = Math.floor(frameW * s) + 'px';
-    canvas.style.height = Math.floor(frameH * s) + 'px';
+    const s = Math.min((r.width - 20) / frameW, (r.height - 8) / frameH);
+    surface.style.width = Math.floor(frameW * s) + 'px';
+    surface.style.height = Math.floor(frameH * s) + 'px';
   }
   addEventListener('resize', fit);
   new ResizeObserver(fit).observe(stage);
@@ -220,40 +420,54 @@ canvas{display:block;border-radius:14px;background:#000;touch-action:none;box-sh
   // ---------- Gestos sobre la pantalla ----------
   let start = null;
   function norm(ev) {
-    const r = canvas.getBoundingClientRect();
-    return { x: (ev.clientX - r.left) / r.width, y: (ev.clientY - r.top) / r.height };
+    const r = surface.getBoundingClientRect();
+    const c = v => Math.min(1, Math.max(0, v));
+    return { x: c((ev.clientX - r.left) / r.width), y: c((ev.clientY - r.top) / r.height) };
   }
+  const round = v => Math.round(v * 10000) / 10000;
   function ripple(ev) {
     const d = document.createElement('div'); d.className = 'ripple';
     d.style.left = ev.clientX + 'px'; d.style.top = ev.clientY + 'px';
     document.body.appendChild(d); setTimeout(() => d.remove(), 500);
   }
-  canvas.addEventListener('pointerdown', ev => {
+  surface.addEventListener('pointerdown', ev => {
     if (!authed) return;
-    canvas.setPointerCapture(ev.pointerId);
-    start = { ...norm(ev), t: performance.now(), id: ev.pointerId };
+    surface.setPointerCapture(ev.pointerId);
+    const p = norm(ev), t = performance.now();
+    start = { ...p, t, id: ev.pointerId, path: [[p.x, p.y]], lastT: t };
   });
-  canvas.addEventListener('pointerup', ev => {
+  surface.addEventListener('pointermove', ev => {
+    if (!start || ev.pointerId !== start.id) return;
+    const t = performance.now();
+    if (t - start.lastT < 16 || start.path.length >= 60) return;
+    const p = norm(ev); start.path.push([p.x, p.y]); start.lastT = t;
+  });
+  surface.addEventListener('pointerup', ev => {
     if (!start || ev.pointerId !== start.id) return;
     const end = norm(ev), dt = performance.now() - start.t;
-    const r = canvas.getBoundingClientRect();
+    const r = surface.getBoundingClientRect();
     const dist = Math.hypot((end.x - start.x) * r.width, (end.y - start.y) * r.height);
     if (dist < 12) {
       ripple(ev);
       send(dt > 450 ? { t: 'long', x: start.x, y: start.y } : { t: 'tap', x: start.x, y: start.y });
     } else {
-      const clamp = v => Math.min(1, Math.max(0, v));
-      send({ t: 'swipe', x1: start.x, y1: start.y, x2: clamp(end.x), y2: clamp(end.y),
-             d: Math.round(Math.min(1500, Math.max(120, dt))) });
+      start.path.push([end.x, end.y]);
+      send({ t: 'swipe', p: start.path.map(([x, y]) => [round(x), round(y)]),
+             d: Math.round(Math.min(1500, Math.max(100, dt))) });
     }
     start = null;
   });
-  canvas.addEventListener('pointercancel', () => { start = null; });
-  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  surface.addEventListener('pointercancel', () => { start = null; });
+  surface.addEventListener('contextmenu', e => e.preventDefault());
 
   // ---------- Botones ----------
   document.querySelectorAll('[data-k]').forEach(b =>
     b.addEventListener('click', () => { if (navigator.vibrate) navigator.vibrate(12); send({ t: 'key', k: b.dataset.k }); }));
+  document.querySelectorAll('[data-q]').forEach(b =>
+    b.addEventListener('click', () => {
+      document.querySelectorAll('[data-q]').forEach(x => x.setAttribute('aria-pressed', x === b));
+      send({ t: 'quality', q: b.dataset.q });
+    }));
 
   function toggle(btn, el) {
     const on = !el.classList.contains('open');

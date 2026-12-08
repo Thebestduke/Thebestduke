@@ -61,12 +61,13 @@ class ControlAccessibilityService : AccessibilityService() {
         return stroke(Path().apply { moveTo(x, y) }, 800)
     }
 
-    fun swipe(nx1: Double, ny1: Double, nx2: Double, ny2: Double, durationMs: Long): Boolean {
-        val (x1, y1) = toPixels(nx1, ny1)
-        val (x2, y2) = toPixels(nx2, ny2)
-        val path = Path().apply {
-            moveTo(x1, y1)
-            lineTo(x2, y2)
+    /** Deslizamiento que sigue la trayectoria del dedo (puntos normalizados). */
+    fun swipe(points: List<Pair<Double, Double>>, durationMs: Long): Boolean {
+        if (points.size < 2) return false
+        val path = Path()
+        points.forEachIndexed { i, (nx, ny) ->
+            val (x, y) = toPixels(nx, ny)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         return stroke(path, durationMs.coerceIn(60, 3000))
     }

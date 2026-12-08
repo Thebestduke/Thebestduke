@@ -23,6 +23,7 @@ class RemoteServerTest {
 
     private val commands = LinkedBlockingQueue<JSONObject>()
     private val viewerCounts = LinkedBlockingQueue<Int>()
+    private val keyRequests = java.util.concurrent.atomic.AtomicInteger()
     private lateinit var server: RemoteServer
     private var port = 0
 
@@ -37,6 +38,10 @@ class RemoteServerTest {
 
             override fun onViewersChanged(count: Int) {
                 viewerCounts.put(count)
+            }
+
+            override fun onKeyFrameNeeded() {
+                keyRequests.incrementAndGet()
             }
         })
         server.start(0, true)
@@ -87,7 +92,7 @@ class RemoteServerTest {
         val reply = client.texts.poll(5, TimeUnit.SECONDS)!!
         assertFalse(reply.getBoolean("ok"))
         assertEquals("PIN incorrecto", reply.getString("msg"))
-        server.publishFrame(byteArrayOf(1, 2, 3))
+        server.publishJpeg(byteArrayOf(1, 2, 3))
         assertEquals(null, client.binaries.poll(500, TimeUnit.MILLISECONDS))
         assertTrue(commands.isEmpty())
     }
@@ -103,39 +108,70 @@ class RemoteServerTest {
         assertTrue(reply.getString("msg").startsWith("Demasiados intentos"))
     }
 
+    private fun jpeg(vararg b: Byte) = byteArrayOf(RemoteServer.PKT_JPEG, *b)
+
     @Test
-    fun streamsFramesWithFlowControlAndRunsCommands() {
+    fun streamsJpegWithFlowControlAndRunsCommands() {
         val client = connect()
-        client.json(JSONObject().put("t", "auth").put("pin", "123456"))
+        client.json(JSONObject().put("t", "auth").put("pin", "123456").put("h264", false))
         assertTrue(client.texts.poll(5, TimeUnit.SECONDS)!!.getBoolean("ok"))
         assertEquals(1, viewerCounts.poll(5, TimeUnit.SECONDS))
 
-        // Primer fotograma llega; el segundo espera el "ack"; tras el "ack" llega el más reciente.
-        server.publishFrame(byteArrayOf(1))
-        assertArrayEquals(byteArrayOf(1), client.binaries.poll(5, TimeUnit.SECONDS))
-        server.publishFrame(byteArrayOf(2))
-        server.publishFrame(byteArrayOf(3))
+        // Hasta 2 imágenes sin confirmar; la tercera espera un "ack" y entonces llega la más reciente.
+        server.publishJpeg(byteArrayOf(1))
+        assertArrayEquals(jpeg(1), client.binaries.poll(5, TimeUnit.SECONDS))
+        server.publishJpeg(byteArrayOf(2))
+        assertArrayEquals(jpeg(2), client.binaries.poll(5, TimeUnit.SECONDS))
+        server.publishJpeg(byteArrayOf(3))
+        server.publishJpeg(byteArrayOf(4))
         assertEquals(null, client.binaries.poll(400, TimeUnit.MILLISECONDS))
         client.json(JSONObject().put("t", "ack"))
-        assertArrayEquals(byteArrayOf(3), client.binaries.poll(5, TimeUnit.SECONDS))
+        assertArrayEquals(jpeg(4), client.binaries.poll(5, TimeUnit.SECONDS))
 
-        // Fotograma grande (> 64 KB) para validar el envío fragmentado.
+        // Imagen grande (> 64 KB) para validar el envío fragmentado.
+        client.json(JSONObject().put("t", "ack"))
         client.json(JSONObject().put("t", "ack"))
         val big = ByteArray(300_000) { (it % 251).toByte() }
-        server.publishFrame(big)
-        assertArrayEquals(big, client.binaries.poll(5, TimeUnit.SECONDS))
+        server.publishJpeg(big)
+        assertArrayEquals(byteArrayOf(RemoteServer.PKT_JPEG) + big, client.binaries.poll(5, TimeUnit.SECONDS))
 
-        client.json(JSONObject().put("t", "tap").put("x", 0.25).put("y", 0.75))
-        val tap = commands.poll(5, TimeUnit.SECONDS)!!
-        assertEquals("tap", tap.getString("t"))
-        assertEquals(0.25, tap.getDouble("x"), 1e-9)
+        client.json(JSONObject().put("t", "swipe").put("p", org.json.JSONArray("[[0.5,0.8],[0.5,0.5],[0.5,0.2]]")).put("d", 300))
+        val swipe = commands.poll(5, TimeUnit.SECONDS)!!
+        assertEquals(3, swipe.getJSONArray("p").length())
 
         client.json(JSONObject().put("t", "text").put("s", "hola"))
         assertEquals("text", commands.poll(5, TimeUnit.SECONDS)!!.getString("t"))
-        val err = client.texts.poll(5, TimeUnit.SECONDS)!!
-        assertEquals("err", err.getString("t"))
+        assertEquals("err", client.texts.poll(5, TimeUnit.SECONDS)!!.getString("t"))
 
         client.closeBlocking()
         assertEquals(0, viewerCounts.poll(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun streamsVideoStartingAtKeyFrame() {
+        server.setMode(JSONObject().put("t", "mode").put("m", "h264").put("w", 720).put("h", 1560))
+        server.publishVideo(RemoteServer.PKT_CONFIG, byteArrayOf(9, 9))
+
+        val client = connect()
+        client.json(JSONObject().put("t", "auth").put("pin", "123456").put("h264", true))
+        assertTrue(client.texts.poll(5, TimeUnit.SECONDS)!!.getBoolean("ok"))
+        // Al entrar recibe el modo vigente y la configuración del códec, y se pide un fotograma clave.
+        assertEquals("h264", client.texts.poll(5, TimeUnit.SECONDS)!!.getString("m"))
+        assertArrayEquals(byteArrayOf(RemoteServer.PKT_CONFIG, 9, 9), client.binaries.poll(5, TimeUnit.SECONDS))
+        assertTrue(keyRequests.get() >= 1)
+
+        // Los fotogramas intermedios se descartan hasta que llega uno clave.
+        server.publishVideo(RemoteServer.PKT_DELTA, byteArrayOf(1))
+        assertEquals(null, client.binaries.poll(300, TimeUnit.MILLISECONDS))
+        server.publishVideo(RemoteServer.PKT_KEY, byteArrayOf(2))
+        server.publishVideo(RemoteServer.PKT_DELTA, byteArrayOf(3))
+        assertArrayEquals(byteArrayOf(RemoteServer.PKT_KEY, 2), client.binaries.poll(5, TimeUnit.SECONDS))
+        assertArrayEquals(byteArrayOf(RemoteServer.PKT_DELTA, 3), client.binaries.poll(5, TimeUnit.SECONDS))
+
+        // Si el navegador no puede reproducir video, lo informa y el servidor recalcula el modo.
+        client.json(JSONObject().put("t", "caps").put("h264", false))
+        assertEquals(1, viewerCounts.poll(5, TimeUnit.SECONDS)) // al autenticarse
+        assertEquals(1, viewerCounts.poll(5, TimeUnit.SECONDS)) // tras "caps"
+        assertFalse(server.allSupportVideo())
     }
 }

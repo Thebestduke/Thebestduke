@@ -138,7 +138,9 @@ class MainActivity : Activity() {
         val running = ScreenServerService.running
         serverStatus.text = when {
             !running -> "● Servidor detenido"
-            ScreenServerService.viewers > 0 -> "● Controlado ahora desde ${ScreenServerService.viewers} dispositivo(s)"
+            ScreenServerService.viewers > 0 ->
+                "● Controlado ahora desde ${ScreenServerService.viewers} dispositivo(s)" +
+                    ScreenServerService.streamDescription.let { if (it.isEmpty()) "" else "\n$it" }
             else -> "● Servidor activo, esperando al controlador"
         }
         serverStatus.setTextColor(if (running) getColor(R.color.accent) else getColor(R.color.muted))

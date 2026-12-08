@@ -7,7 +7,14 @@ App Android para controlar un celular Samsung (o cualquier Android 8+) desde otr
 
 ## Qué permite hacer desde el controlador
 
-- Ver la pantalla en vivo (hasta ~15 imágenes por segundo).
+- Ver la pantalla en vivo como video H.264 codificado por el hardware del Samsung, hasta 60 fps.
+- Elegir la calidad desde el controlador (botón *Más*):
+  | Nivel | Resolución (lado largo) | Fotogramas | Tasa de datos |
+  |---|---|---|---|
+  | Fluida | hasta 1280 px | hasta 60 fps | 4 Mbps |
+  | Equilibrada (predeterminada) | hasta 1920 px | hasta 60 fps | 8 Mbps |
+  | Máxima | resolución nativa, hasta 2560 px | hasta 60 fps | 16 Mbps |
+- Si el navegador del controlador no reproduce video en vivo, la app pasa sola al modo de imágenes JPEG.
 - Tocar, mantener presionado y deslizar sobre la imagen.
 - Botones Atrás, Inicio y Recientes.
 - Notificaciones, Ajustes rápidos, Volumen + / −, Encender pantalla, Bloquear, Captura de pantalla, Menú de apagado.
@@ -28,6 +35,15 @@ App Android para controlar un celular Samsung (o cualquier Android 8+) desde otr
 
 1. Conéctalo a la misma red Wi-Fi que el Samsung. Si no hay Wi-Fi, activa el punto de acceso del Samsung y conecta el otro celular a él.
 2. Abre en el navegador la dirección que muestra la app y escribe el PIN.
+
+## Cómo se logra la fluidez
+
+- La pantalla se comprime en el chip de video del Samsung (MediaCodec), sin copias por el procesador.
+- El controlador recibe solo los cambios entre fotogramas; si la pantalla está quieta casi no se envían datos.
+- El reproductor se mantiene pegado al último fotograma recibido (retraso de reproducción medido en pruebas: 45 a 75 ms, sin contar la red).
+- Si la red se satura, se descartan fotogramas y se pide uno completo nuevo, en lugar de acumular retraso.
+- Sin controladores conectados no se captura nada, para ahorrar batería.
+- El indicador superior del controlador muestra el modo y los fps reales.
 
 ## Seguridad
 

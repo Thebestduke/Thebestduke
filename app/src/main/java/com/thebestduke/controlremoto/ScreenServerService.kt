@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -29,8 +30,12 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Servicio en primer plano: captura la pantalla con MediaProjection y la sirve
+ * Servicio en primer plano: captura la pantalla con MediaProjection y la transmite
  * al controlador a través de [RemoteServer].
+ *
+ * Modo principal: video H.264 codificado por hardware (fluido y nítido).
+ * Modo de respaldo: imágenes JPEG, para navegadores que no reproducen el video.
+ * Sin controladores conectados no se captura nada (ahorro de batería).
  */
 class ScreenServerService : Service(), RemoteServer.Listener {
 
@@ -42,9 +47,8 @@ class ScreenServerService : Service(), RemoteServer.Listener {
 
         private const val CHANNEL_ID = "servidor"
         private const val NOTIFICATION_ID = 1
-        private const val MAX_DIMENSION = 1080    // lado largo de la imagen transmitida
-        private const val FRAME_INTERVAL_MS = 66L // ~15 fotogramas por segundo como máximo
-        private const val JPEG_QUALITY = 60
+        private const val PREFS = "ajustes"
+        private const val PREF_QUALITY = "calidad"
 
         @Volatile
         var running = false
@@ -59,20 +63,34 @@ class ScreenServerService : Service(), RemoteServer.Listener {
             private set
 
         @Volatile
+        var streamDescription: String = ""
+            private set
+
+        @Volatile
         var lastError: String? = null
     }
+
+    private enum class Mode { NONE, VIDEO, JPEG }
 
     private lateinit var thread: HandlerThread
     private lateinit var handler: Handler
 
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
-    private var imageReader: ImageReader? = null
     private var server: RemoteServer? = null
     private var screenOnLock: PowerManager.WakeLock? = null
 
-    private var capW = 0
-    private var capH = 0
+    private var quality = StreamQuality.DEFAULT
+    private var mode = Mode.NONE
+    private var streamW = 0
+    private var streamH = 0
+    private var videoUnavailable = false
+
+    // Modo video
+    private var encoder: H264Encoder? = null
+
+    // Modo JPEG
+    private var imageReader: ImageReader? = null
     private var buffer: Bitmap? = null
     private var dirty = false
     private val jpegOut = ByteArrayOutputStream(256 * 1024)
@@ -83,6 +101,7 @@ class ScreenServerService : Service(), RemoteServer.Listener {
         super.onCreate()
         thread = HandlerThread("captura").apply { start() }
         handler = Handler(thread.looper)
+        quality = StreamQuality.fromId(getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_QUALITY, null))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -137,10 +156,7 @@ class ScreenServerService : Service(), RemoteServer.Listener {
         }
         server = srv
 
-        handler.post {
-            setupCapture()
-            handler.postDelayed(encodeTick, FRAME_INTERVAL_MS)
-        }
+        handler.post { createDisplay() }
         lastError = null
         running = true
         updateNotification()
@@ -152,67 +168,127 @@ class ScreenServerService : Service(), RemoteServer.Listener {
         stopSelf()
     }
 
-    private fun newPin(): String {
-        val n = SecureRandom().nextInt(1_000_000)
-        return n.toString().padStart(6, '0')
-    }
+    private fun newPin(): String = SecureRandom().nextInt(1_000_000).toString().padStart(6, '0')
 
-    // ---------- Captura ----------
+    // ---------- Pantalla virtual ----------
 
-    private fun targetSize(): Triple<Int, Int, Int> {
-        val (rw, rh) = DisplayUtil.realSize(this)
-        val scale = minOf(1f, MAX_DIMENSION / max(rw, rh).toFloat())
-        val w = ((rw * scale).roundToInt() / 2) * 2
-        val h = ((rh * scale).roundToInt() / 2) * 2
-        val dpi = (DisplayUtil.densityDpi(this) * scale).roundToInt().coerceAtLeast(1)
-        return Triple(w, h, dpi)
-    }
-
-    private fun newReader(w: Int, h: Int): ImageReader =
-        ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2).apply {
-            setOnImageAvailableListener({ onImage(it) }, handler)
-        }
-
-    private fun setupCapture() {
+    /** Crea la pantalla virtual una sola vez (Android 14+ no permite crear otra con el mismo permiso). */
+    private fun createDisplay() {
         val mp = projection ?: return
-        val (w, h, dpi) = targetSize()
-        capW = w
-        capH = h
-        val reader = newReader(w, h)
-        imageReader = reader
+        val (rw, rh) = DisplayUtil.realSize(this)
         virtualDisplay = try {
             mp.createVirtualDisplay(
-                "ControlRemoto", w, h, dpi,
+                "ControlRemoto", rw, rh, DisplayUtil.densityDpi(this),
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader.surface, null, handler,
+                null, null, handler,
             )
         } catch (e: Exception) {
             fail("No se pudo iniciar la captura: ${e.message}")
             null
         }
+        reconfigure()
     }
 
-    /** Ajusta la captura cuando el celular rota (sin pedir de nuevo el permiso). */
-    private fun resizeIfNeeded() {
+    private fun scaledSize(maxDim: Int): Pair<Int, Int> {
+        val (rw, rh) = DisplayUtil.realSize(this)
+        val scale = minOf(1f, maxDim / max(rw, rh).toFloat())
+        return (rw * scale).roundToInt() to (rh * scale).roundToInt()
+    }
+
+    /**
+     * Decide el modo y el tamaño según los controladores conectados, la calidad elegida y la
+     * orientación actual, y reconfigura la captura si algo cambió.
+     */
+    private fun reconfigure(force: Boolean = false) {
         val vd = virtualDisplay ?: return
-        val (w, h, dpi) = targetSize()
-        if (w == capW && h == capH) return
-        val old = imageReader
-        val reader = newReader(w, h)
-        vd.resize(w, h, dpi)
-        vd.surface = reader.surface
-        imageReader = reader
-        old?.close()
-        capW = w
-        capH = h
+        val srv = server ?: return
+        val wanted = when {
+            !srv.hasViewers() -> Mode.NONE
+            srv.allSupportVideo() && !videoUnavailable -> Mode.VIDEO
+            else -> Mode.JPEG
+        }
+        val (w, h) = when (wanted) {
+            Mode.NONE -> 0 to 0
+            Mode.VIDEO -> scaledSize(quality.maxDimension).let { H264Encoder.fitSize(it.first, it.second) }
+            Mode.JPEG -> scaledSize(quality.jpegMaxDimension).let { (it.first / 2 * 2) to (it.second / 2 * 2) }
+        }
+        if (!force && wanted == mode && w == streamW && h == streamH) return
+
+        stopSink()
+        mode = wanted
+        streamW = w
+        streamH = h
+        if (wanted == Mode.NONE) {
+            streamDescription = ""
+            return
+        }
+
+        val rw = DisplayUtil.realSize(this).first
+        val dpi = (DisplayUtil.densityDpi(this) * w / rw.toFloat()).roundToInt().coerceAtLeast(1)
+
+        if (wanted == Mode.VIDEO) {
+            val enc = H264Encoder(handler, ::onEncodedPacket) { error ->
+                handler.post {
+                    lastError = error
+                    videoUnavailable = true
+                    reconfigure(force = true)
+                }
+            }
+            if (!enc.start(w, h, quality)) {
+                lastError = "Este equipo no pudo iniciar el video H.264; se usa el modo de imágenes"
+                videoUnavailable = true
+                reconfigure(force = true)
+                return
+            }
+            encoder = enc
+            vd.resize(w, h, dpi)
+            vd.surface = enc.surface
+        } else {
+            val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2).apply {
+                setOnImageAvailableListener({ onImage(it) }, handler)
+            }
+            imageReader = reader
+            vd.resize(w, h, dpi)
+            vd.surface = reader.surface
+            handler.postDelayed(jpegTick, 1000L / quality.jpegFps)
+        }
+
+        val modeName = if (wanted == Mode.VIDEO) "h264" else "jpeg"
+        val fps = if (wanted == Mode.VIDEO) quality.fps else quality.jpegFps
+        streamDescription = "${if (wanted == Mode.VIDEO) "Video H.264" else "Imágenes JPEG"} · ${w}×${h} · hasta $fps fps"
+        srv.setMode(
+            JSONObject().put("t", "mode").put("m", modeName).put("w", w).put("h", h)
+                .put("q", quality.id).put("fps", fps),
+        )
+    }
+
+    private fun stopSink() {
+        virtualDisplay?.surface = null
+        encoder?.release()
+        encoder = null
+        handler.removeCallbacks(jpegTick)
+        imageReader?.close()
+        imageReader = null
         buffer = null
-        server?.broadcastJson(JSONObject().put("t", "size").put("w", w).put("h", h))
+        dirty = false
+    }
+
+    private fun onEncodedPacket(type: Int, data: ByteArray) {
+        val srv = server ?: return
+        val pkt = when (type) {
+            H264Encoder.TYPE_CONFIG -> RemoteServer.PKT_CONFIG
+            H264Encoder.TYPE_KEY -> RemoteServer.PKT_KEY
+            else -> RemoteServer.PKT_DELTA
+        }
+        srv.publishVideo(pkt, data)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        handler.postDelayed({ resizeIfNeeded() }, 300)
+        handler.postDelayed({ reconfigure() }, 300) // rotación: ajusta el tamaño
     }
+
+    // ---------- Modo JPEG (respaldo) ----------
 
     private fun onImage(reader: ImageReader) {
         val image = try {
@@ -223,8 +299,7 @@ class ScreenServerService : Service(), RemoteServer.Listener {
         try {
             if (reader !== imageReader) return
             val plane = image.planes[0]
-            val pixelStride = plane.pixelStride
-            val bufWidth = plane.rowStride / pixelStride
+            val bufWidth = plane.rowStride / plane.pixelStride
             var bmp = buffer
             if (bmp == null || bmp.width != bufWidth || bmp.height != image.height) {
                 bmp = Bitmap.createBitmap(bufWidth, image.height, Bitmap.Config.ARGB_8888)
@@ -240,39 +315,57 @@ class ScreenServerService : Service(), RemoteServer.Listener {
         }
     }
 
-    private val encodeTick = object : Runnable {
+    private val jpegTick = object : Runnable {
         override fun run() {
             try {
-                encodeIfNeeded()
+                encodeJpeg()
             } finally {
-                if (running) handler.postDelayed(this, FRAME_INTERVAL_MS)
+                if (running && mode == Mode.JPEG) handler.postDelayed(this, 1000L / quality.jpegFps)
             }
         }
     }
 
-    private fun encodeIfNeeded() {
+    private fun encodeJpeg() {
         val srv = server ?: return
         val bmp = buffer ?: return
-        if (!dirty || !srv.hasViewers()) return
+        if (!dirty) return
         dirty = false
-        val w = minOf(capW, bmp.width)
-        val h = minOf(capH, bmp.height)
+        val w = minOf(streamW, bmp.width)
+        val h = minOf(streamH, bmp.height)
         val frame = if (bmp.width == w && bmp.height == h) bmp else Bitmap.createBitmap(bmp, 0, 0, w, h)
         jpegOut.reset()
-        frame.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegOut)
+        frame.compress(Bitmap.CompressFormat.JPEG, quality.jpegQuality, jpegOut)
         if (frame !== bmp) frame.recycle()
-        srv.publishFrame(jpegOut.toByteArray())
+        srv.publishJpeg(jpegOut.toByteArray())
     }
 
     // ---------- Órdenes del controlador ----------
+
+    override fun onKeyFrameNeeded() {
+        handler.post {
+            encoder?.requestKeyFrame()
+            dirty = true
+        }
+    }
 
     override fun onCommand(msg: JSONObject): String? {
         val type = msg.optString("t")
         val key = msg.optString("k")
 
         // Órdenes que no requieren el servicio de accesibilidad.
-        if (type == "key") {
-            when (key) {
+        when (type) {
+            "quality" -> {
+                val q = StreamQuality.fromId(msg.optString("q"))
+                handler.post {
+                    quality = q
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(PREF_QUALITY, q.id).apply()
+                    videoUnavailable = false // reintenta el video con el nuevo tamaño
+                    reconfigure(force = true)
+                }
+                return null
+            }
+
+            "key" -> when (key) {
                 "volup" -> return adjustVolume(AudioManager.ADJUST_RAISE)
                 "voldown" -> return adjustVolume(AudioManager.ADJUST_LOWER)
                 "wake" -> return wakeScreen()
@@ -285,12 +378,11 @@ class ScreenServerService : Service(), RemoteServer.Listener {
         return when (type) {
             "tap" -> if (acc.tap(msg.getDouble("x"), msg.getDouble("y"))) null else "Toque rechazado"
             "long" -> if (acc.longPress(msg.getDouble("x"), msg.getDouble("y"))) null else "Toque largo rechazado"
-            "swipe" -> if (acc.swipe(
-                    msg.getDouble("x1"), msg.getDouble("y1"),
-                    msg.getDouble("x2"), msg.getDouble("y2"),
-                    msg.optLong("d", 300),
-                )
-            ) null else "Deslizamiento rechazado"
+            "swipe" -> {
+                val points = parsePoints(msg)
+                if (points.size >= 2 && acc.swipe(points, msg.optLong("d", 300))) null
+                else "Deslizamiento rechazado"
+            }
 
             "key" -> acc.systemKey(key)
             "text" -> acc.typeText(msg.optString("s"))
@@ -298,6 +390,17 @@ class ScreenServerService : Service(), RemoteServer.Listener {
             "enter" -> acc.enter()
             else -> "Orden desconocida"
         }
+    }
+
+    /** Admite la trayectoria completa ("p": [[x,y],...]) o solo inicio y fin (x1,y1,x2,y2). */
+    private fun parsePoints(msg: JSONObject): List<Pair<Double, Double>> {
+        val arr: JSONArray? = msg.optJSONArray("p")
+        if (arr != null) {
+            return (0 until minOf(arr.length(), 64)).mapNotNull { i ->
+                arr.optJSONArray(i)?.let { it.optDouble(0) to it.optDouble(1) }
+            }.filter { !it.first.isNaN() && !it.second.isNaN() }
+        }
+        return listOf(msg.getDouble("x1") to msg.getDouble("y1"), msg.getDouble("x2") to msg.getDouble("y2"))
     }
 
     private fun adjustVolume(direction: Int): String? {
@@ -321,7 +424,6 @@ class ScreenServerService : Service(), RemoteServer.Listener {
     override fun onViewersChanged(count: Int) {
         viewers = count
         handler.post {
-            dirty = true // envía de inmediato la imagen actual al nuevo controlador
             if (count > 0 && screenOnLock == null) {
                 val pm = getSystemService(PowerManager::class.java)
                 screenOnLock = pm.newWakeLock(
@@ -332,6 +434,9 @@ class ScreenServerService : Service(), RemoteServer.Listener {
                 screenOnLock?.let { if (it.isHeld) it.release() }
                 screenOnLock = null
             }
+            reconfigure()
+            dirty = true
+            encoder?.requestKeyFrame()
             updateNotification()
         }
     }
@@ -381,6 +486,7 @@ class ScreenServerService : Service(), RemoteServer.Listener {
     override fun onDestroy() {
         running = false
         viewers = 0
+        streamDescription = ""
         handler.removeCallbacksAndMessages(null)
         server?.let {
             it.closeAll()
@@ -389,10 +495,9 @@ class ScreenServerService : Service(), RemoteServer.Listener {
         server = null
         screenOnLock?.let { if (it.isHeld) it.release() }
         screenOnLock = null
+        stopSink()
         virtualDisplay?.release()
         virtualDisplay = null
-        imageReader?.close()
-        imageReader = null
         try {
             projection?.stop()
         } catch (e: Exception) {
