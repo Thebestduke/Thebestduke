@@ -1,3 +1,14 @@
+# Thebestduke
+
+Este repositorio contiene dos proyectos:
+
+| Carpeta | Qué hace |
+|---|---|
+| [`puente-tv/`](puente-tv/README.md) | **Control del televisor Samsung desde el iPhone.** Programa para el PC con Windows que hace de puente entre el iPhone y el televisor. |
+| raíz (`app/`) | App Android para controlar un celular Samsung desde otro celular (descrita abajo). |
+
+---
+
 # Control Remoto
 
 App Android para controlar un celular Samsung (o cualquier Android 8+) desde otro celular, en la misma red Wi-Fi.

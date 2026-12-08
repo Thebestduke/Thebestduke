@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#101317">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Control TV">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>Control TV</title>
+<style>
+/*
+VOICE: un control remoto físico, sobrio y táctil; nada que distraiga del televisor.
+IDEA: el propio control: cuerpo de grafito, teclas con relieve, cruceta circular al centro.
+PICTURE: la cruceta (anillo con flechas y OK) domina la pantalla; el resto se ordena alrededor.
+COLOUR and TYPE: grafito profundo, teclas gris pizarra, azul eléctrico para acción y rojo solo para encender; tipografía del sistema.
+LAYOUT: una columna que cabe en un iPhone sin desplazarse; pestañas abajo para apps, teclado y números.
+*/
+:root{
+  --bg:#101317;--body:#171b21;--key:#232831;--key2:#2b313b;--line:#323946;
+  --ink:#eef1f5;--mute:#8d96a3;--acc:#4c8dff;--pow:#ff5547;--ok:#3ccf91;--warn:#f2b84b;
+  --st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px);
+  color-scheme:dark;
+}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent;margin:0}
+html,body{height:100%;background:var(--bg);color:var(--ink);overscroll-behavior:none}
+body{font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;
+  display:flex;flex-direction:column;height:100dvh;overflow:hidden;padding-top:var(--st);
+  -webkit-user-select:none;user-select:none;touch-action:manipulation}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation}
+svg.i{width:24px;height:24px;flex:none}
+
+.top{display:flex;align-items:center;gap:12px;padding:10px 16px 8px}
+.tv{flex:1;display:flex;align-items:center;gap:10px}
+.tv svg{color:var(--mute)}
+.tv b{display:block;font-size:16px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute)}
+.st::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--mute)}
+.st.ok::before{background:var(--ok)}.st.warn::before{background:var(--warn)}.st.bad::before{background:var(--pow)}
+.power{width:52px;height:52px;border-radius:50%;background:var(--pow);color:#fff;display:grid;place-items:center;
+  box-shadow:0 6px 18px rgba(255,85,71,.35),inset 0 1px 0 rgba(255,255,255,.25)}
+.power:active{transform:scale(.94)}
+
+.banner{margin:0 16px 8px;padding:12px 14px;border-radius:14px;background:#26303f;font-size:14px;line-height:1.45}
+.banner[hidden]{display:none}
+.banner.warn{background:#3a3020}.banner.bad{background:#3d2424}
+.banner b{font-weight:650}
+.banner .found{display:grid;gap:8px;margin-top:10px}
+.banner .found button,.banner .act{min-height:44px;border-radius:12px;background:var(--key2);padding:8px 12px;text-align:left;font-size:14px}
+.banner .act{background:var(--acc);color:#fff;text-align:center;font-weight:600;margin-top:10px;width:100%}
+
+main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.tab{display:none;padding:4px 16px 16px}
+.tab.on{display:flex;flex-direction:column;gap:14px;min-height:100%;justify-content:space-evenly}
+body.off .k{opacity:.38}
+
+.row3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.key{height:62px;border-radius:18px;background:var(--key);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  font-size:12px;color:var(--mute);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 2px 0 rgba(0,0,0,.35)}
+.key svg{color:var(--ink)}
+.key:active,.dir:active,.okb:active,.rk button:active,.med button:active,.num:active{background:var(--line);transform:translateY(1px)}
+
+.dpad{--s:min(66vw,36dvh,280px);width:var(--s);height:var(--s);margin:0 auto;position:relative;border-radius:50%;
+  background:radial-gradient(circle at 50% 30%,#2a303a,#1d2128 70%);box-shadow:inset 0 2px 0 rgba(255,255,255,.05),0 10px 30px rgba(0,0,0,.45)}
+.dir{position:absolute;width:34%;height:34%;display:grid;place-items:center;border-radius:30%;color:var(--ink)}
+.dir.up{top:2%;left:33%}.dir.down{bottom:2%;left:33%}.dir.left{left:2%;top:33%}.dir.right{right:2%;top:33%}
+.dir svg{width:30px;height:30px}
+.okb{position:absolute;inset:31%;border-radius:50%;background:var(--key2);font-weight:700;font-size:18px;letter-spacing:.02em;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 4px 12px rgba(0,0,0,.4)}
+
+.lower{display:grid;grid-template-columns:64px 1fr 64px;gap:12px;align-items:stretch}
+.rk{display:flex;flex-direction:column;border-radius:32px;background:var(--key);overflow:hidden;box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.rk button{flex:1;min-height:52px;font-size:26px;font-weight:300}
+.rk span{text-align:center;font-size:11px;font-weight:700;color:var(--mute);letter-spacing:.06em}
+.med{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.med button{min-height:52px;border-radius:16px;background:var(--key);display:grid;place-items:center}
+
+.apps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.app{aspect-ratio:1;border-radius:20px;background:var(--key);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:8px;font-size:13px;text-align:center}
+.app i{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-style:normal;font-weight:700;font-size:20px;color:#fff}
+.app:active{transform:scale(.96)}
+.head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.head h2{font-size:20px}
+.ghost{min-height:44px;padding:0 14px;border-radius:12px;background:var(--key);display:flex;align-items:center;gap:6px;font-size:14px}
+.empty{color:var(--mute);font-size:15px;text-align:center;padding:24px 8px}
+.tab.top-align{justify-content:flex-start}
+
+textarea{width:100%;min-height:120px;resize:none;border-radius:16px;border:1px solid var(--line);background:var(--body);color:var(--ink);
+  padding:14px;font:inherit;font-size:17px;outline:none;-webkit-user-select:text;user-select:text}
+textarea:focus{border-color:var(--acc)}
+.primary{min-height:52px;border-radius:16px;background:var(--acc);color:#fff;font-weight:650;font-size:17px}
+.note{color:var(--mute);font-size:14px}
+.ime{display:none;align-items:center;gap:8px;color:var(--ok);font-size:14px}.ime.on{display:flex}
+
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.num{height:64px;border-radius:18px;background:var(--key);font-size:26px;font-weight:500}
+.num.sm{font-size:13px;color:var(--mute)}
+
+.tabs{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid #1f242c;background:var(--body);padding-bottom:var(--sb)}
+.tabs button{height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;color:var(--mute)}
+.tabs button[aria-selected=true]{color:var(--acc)}
+
+.toast{position:fixed;left:50%;bottom:calc(76px + var(--sb));transform:translateX(-50%);max-width:88vw;background:#2d3440;padding:10px 16px;border-radius:12px;
+  font-size:14px;text-align:center;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+.toast.show{opacity:1}
+.install{margin:0 16px 8px;padding:10px 12px;border-radius:12px;background:#1d2633;font-size:13px;display:flex;gap:10px;align-items:center}
+.install[hidden]{display:none}.install span{flex:1}.install button{color:var(--mute);min-width:44px;min-height:44px}
+.credit{color:#5d6672;font-size:11px;text-align:center;padding-top:4px}
+.credit a{color:inherit}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body class="off">
+<!-- Íconos: Solar Linear (480 Design), CC BY 4.0 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-power" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M12 2V6"/><path d="M8.5 3.70605C5.26806 5.07157 3 8.27099 3 12.0001C3 16.9707 7.02944 21.0001 12 21.0001C16.9706 21.0001 21 16.9707 21 12.0001C21 8.27099 18.7319 5.07157 15.5 3.70605"/></g></symbol><symbol id="i-home" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M7.88403 3.86687L5.88403 5.10813C3.98695 6.28551 3.0384 6.87421 2.5192 7.82274C2 8.77128 2 9.91549 2 12.2039V13.725C2 17.6258 2 19.5763 3.17157 20.7881C4.34315 22 6.22876 22 10 22H14C17.7712 22 19.6569 22 20.8284 20.7881C22 19.5763 22 17.6258 22 13.725V12.2039C22 9.91549 22 8.77128 21.4808 7.82274C20.9616 6.87421 20.0131 6.28551 18.116 5.10812L16.116 3.86687C14.1106 2.62229 13.1079 2 12 2C10.8921 2 9.88939 2.62229 7.88403 3.86687Z"/><path d="M15 18H9"/></g></symbol><symbol id="i-undo-left" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 7H15C16.8692 7 17.8039 7 18.5 7.40193C18.9561 7.66523 19.3348 8.04394 19.5981 8.49999C20 9.19615 20 10.1308 20 12C20 13.8692 20 14.8038 19.5981 15.5C19.3348 15.9561 18.9561 16.3348 18.5 16.5981C17.8039 17 16.8692 17 15 17H8.00001M7 10L4 7L7 4"/></symbol><symbol id="i-volume-cross" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M6.96619 17.0338C6.73275 16.9998 6.47786 16.9998 6.00008 16.9998C4.62617 16.9998 3.93921 16.9998 3.33988 16.7225C2.7923 16.4692 2.24473 15.9539 1.95854 15.4228C1.64531 14.8414 1.60847 14.237 1.53479 13.0282C1.51299 12.6706 1.5 12.3222 1.5 11.9998C1.5 11.6774 1.51299 11.329 1.53479 10.9714C1.60847 9.76255 1.64531 9.15814 1.95854 8.57679C2.24473 8.04563 2.7923 7.53042 3.33988 7.27707C3.93921 6.99979 4.62617 6.99979 6.00008 6.99979C6.51215 6.99979 6.76819 6.99979 7.0162 6.95791C7.26138 6.9165 7.50046 6.84478 7.72795 6.74438C7.95805 6.64283 8.17181 6.50189 8.59931 6.22002L8.59932 6.22002L8.81825 6.07566C11.3612 4.39898 12.6327 3.56063 13.7001 3.92487C13.9047 3.9947 14.1028 4.09551 14.2797 4.21984C15.1202 4.81054 15.2533 6.11511 15.3763 8.62373"/><path d="M9.24609 18.2054C11.5076 19.6932 12.6947 20.4178 13.7005 20.0746C13.9051 20.0048 14.1032 19.904 14.2801 19.7796C15.2028 19.1312 15.2729 17.6225 15.4132 14.6051V14.6051C15.4651 13.4878 15.5004 12.5316 15.5004 11.9997L15.5003 11.9512"/><path d="M20.5346 6.9165C20.9655 7.84086 21.5 9.4928 21.5 12C21.5 16.2 20 18 20 18"/><path d="M18.1323 9.31885C18.2805 9.74387 18.5 10.6085 18.5 12C18.5 14.1 18 15 18 15"/><path stroke-linejoin="round" d="M22 2L2 22"/></g></symbol><symbol id="i-play" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5" d="M3 5.0329L3 18.9671C3 21.2763 5.53435 22.736 7.59662 21.6145L20.4086 14.6474C22.5305 13.4935 22.5305 10.5065 20.4086 9.35258L7.59661 2.38548C5.53435 1.26402 3 2.72368 3 5.0329Z"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M6 22C4.11438 22 3.17157 22 2.58579 21.4142C2 20.8284 2 19.8856 2 18V6C2 4.11438 2 3.17157 2.58579 2.58579C3.17157 2 4.11438 2 6 2C7.88562 2 8.82843 2 9.41421 2.58579C10 3.17157 10 4.11438 10 6V18C10 19.8856 10 20.8284 9.41421 21.4142C8.82843 22 7.88562 22 6 22Z"/><path d="M18 22C16.1144 22 15.1716 22 14.5858 21.4142C14 20.8284 14 19.8856 14 18V6C14 4.11438 14 3.17157 14.5858 2.58579C15.1716 2 16.1144 2 18 2C19.8856 2 20.8284 2 21.4142 2.58579C22 3.17157 22 4.11438 22 6V18C22 19.8856 22 20.8284 21.4142 21.4142C20.8284 22 19.8856 22 18 22Z"/></g></symbol><symbol id="i-rewind-back" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M13 8.76844L19.0966 4.30838C20.3991 3.41122 21.9998 4.57895 21.9998 6.42632L21.9998 17.5737C21.9998 19.4211 20.3991 20.5888 19.0966 19.6916L13 15.2316"/><path d="M13 7.12303L13 16.877C13 18.4934 11.5327 19.5152 10.3388 18.7302L2.92135 13.8532C1.69288 13.0455 1.69288 10.9545 2.92136 10.1468L10.3388 5.26983C11.5327 4.48482 13 5.50658 13 7.12303Z"/></g></symbol><symbol id="i-rewind-forward" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M10.9998 8.76844L4.90312 4.30838C3.60064 3.41122 2 4.57895 2 6.42632L2 17.5737C2 19.4211 3.60065 20.5888 4.90313 19.6916L10.9998 15.2316"/><path d="M11 7.12303L11 16.877C11 18.4934 12.4673 19.5152 13.6612 18.7302L21.0786 13.8532C22.3071 13.0455 22.3071 10.9545 21.0786 10.1468L13.6612 5.26983C12.4673 4.48482 11 5.50658 11 7.12303Z"/></g></symbol><symbol id="i-keyboard" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M8 19H16C18.8284 19 20.2426 19 21.1213 18.1213C22 17.2426 22 15.8284 22 13V11C22 8.17157 22 6.75736 21.1213 5.87868C20.2426 5 18.8284 5 16 5H8C5.17157 5 3.75736 5 2.87868 5.87868C2 6.75736 2 8.17157 2 11V13C2 15.8284 2 17.2426 2.87868 18.1213C3.75736 19 5.17157 19 8 19Z"/><path d="M7 16H17"/><path stroke-linejoin="round" d="M6 9H6.0001"/><path stroke-linejoin="round" d="M9 9H9.0001"/><path stroke-linejoin="round" d="M12 9H12.0001"/><path stroke-linejoin="round" d="M15 9H15.0001"/><path stroke-linejoin="round" d="M18 9H18.0001"/><path stroke-linejoin="round" d="M18 12H18.0001"/><path stroke-linejoin="round" d="M15 12H15.0001"/><path stroke-linejoin="round" d="M12 12H12.0001"/><path stroke-linejoin="round" d="M9 12H9.0001"/><path stroke-linejoin="round" d="M6 12H6.0001"/></g></symbol><symbol id="i-widget" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M6.5 10.5C4.61438 10.5 3.67157 10.5 3.08579 9.91421C2.5 9.32843 2.5 8.38562 2.5 6.5C2.5 4.61438 2.5 3.67157 3.08579 3.08579C3.67157 2.5 4.61438 2.5 6.5 2.5C8.38562 2.5 9.32843 2.5 9.91421 3.08579C10.5 3.67157 10.5 4.61438 10.5 6.5C10.5 8.38562 10.5 9.32843 9.91421 9.91421C9.32843 10.5 8.38562 10.5 6.5 10.5Z"/><path d="M17.5 21.5C15.6144 21.5 14.6716 21.5 14.0858 20.9142C13.5 20.3284 13.5 19.3856 13.5 17.5C13.5 15.6144 13.5 14.6716 14.0858 14.0858C14.6716 13.5 15.6144 13.5 17.5 13.5C19.3856 13.5 20.3284 13.5 20.9142 14.0858C21.5 14.6716 21.5 15.6144 21.5 17.5C21.5 19.3856 21.5 20.3284 20.9142 20.9142C20.3284 21.5 19.3856 21.5 17.5 21.5Z"/><path d="M6.5 21.5C4.61438 21.5 3.67157 21.5 3.08579 20.9142C2.5 20.3284 2.5 19.3856 2.5 17.5C2.5 15.6144 2.5 14.6716 3.08579 14.0858C3.67157 13.5 4.61438 13.5 6.5 13.5C8.38562 13.5 9.32843 13.5 9.91421 14.0858C10.5 14.6716 10.5 15.6144 10.5 17.5C10.5 19.3856 10.5 20.3284 9.91421 20.9142C9.32843 21.5 8.38562 21.5 6.5 21.5Z"/><path d="M17.5 10.5C15.6144 10.5 14.6716 10.5 14.0858 9.91421C13.5 9.32843 13.5 8.38562 13.5 6.5C13.5 4.61438 13.5 3.67157 14.0858 3.08579C14.6716 2.5 15.6144 2.5 17.5 2.5C19.3856 2.5 20.3284 2.5 20.9142 3.08579C21.5 3.67157 21.5 4.61438 21.5 6.5C21.5 8.38562 21.5 9.32843 20.9142 9.91421C20.3284 10.5 19.3856 10.5 17.5 10.5Z"/></g></symbol><symbol id="i-hamburger-menu" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M20 7L4 7"/><path d="M20 12L4 12"/><path d="M20 17L4 17"/></g></symbol><symbol id="i-tv" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M16 6L8 6C5.17157 6 3.75736 6 2.87868 6.87868C2 7.75736 2 9.17157 2 12L2 16C2 18.8284 2 20.2426 2.87868 21.1213C3.75736 22 5.17157 22 8 22L16 22C18.8284 22 20.2426 22 21.1213 21.1213C22 20.2426 22 18.8284 22 16V12C22 9.17157 22 7.75736 21.1213 6.87868C20.2426 6 18.8284 6 16 6Z"/><path d="M9 2L12 5.5L15 2"/><path d="M16 6V22"/><path stroke-linejoin="round" d="M19 12H19.0001"/><path stroke-linejoin="round" d="M19 16H19.0001"/></g></symbol><symbol id="i-hashtag" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M10 3L5 21"/><path d="M19 3L14 21"/><path d="M22 9H4"/><path d="M20 16H2"/></g></symbol><symbol id="i-import" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M4 12C4 16.4183 7.58172 20 12 20C16.4183 20 20 16.4183 20 12"/><path stroke-linejoin="round" d="M12 4L12 14M9 11L12 14L15 11"/></g></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M3.67981 13L3.67981 11.3333C3.67981 6.73096 7.4402 3 12.0789 3C15.1178 3 17.7799 4.60136 19.2545 7M2 11.3333L3.67981 13L5.35962 11.3333"/><path d="M20.3139 11V12.6667C20.3139 17.269 16.5391 21 11.8827 21C8.83213 21 6.15995 19.3986 4.67969 17M22.0001 12.6667L20.3139 11L18.6277 12.6667"/></g></symbol><symbol id="i-arrow-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 20L12 4M6 10L12 4L18 10"/></symbol><symbol id="i-arrow-down" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 4L12 20M6 14L12 20L18 14"/></symbol><symbol id="i-arrow-left" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M20 12H4M10 18L4 12L10 6"/></symbol><symbol id="i-arrow-right" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 12H20M14 18L20 12L14 6"/></symbol><symbol id="i-alt-arrow-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 15L12 9L5 15"/></symbol><symbol id="i-alt-arrow-down" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 9L12 15L5 9"/></symbol><symbol id="i-alt-arrow-left" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 5L9 12L15 19"/></symbol><symbol id="i-alt-arrow-right" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 5L15 12L9 19"/></symbol><symbol id="i-scanner" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M10 22C6.22876 22 4.34315 22 3.17157 20.8284C2 19.6569 2 18.7712 2 15"/><path d="M22 15C22 18.7712 22 19.6569 20.8284 20.8284C19.6569 22 17.7712 22 14 22"/><path d="M14 2C17.7712 2 19.6569 2 20.8284 3.17157C22 4.34315 22 5.22876 22 9"/><path d="M10 2C6.22876 2 4.34315 2 3.17157 3.17157C2 4.34315 2 5.22876 2 9"/><path d="M2 12H22"/></g></symbol><symbol id="i-info-circle" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M12 17V11"/><path stroke-linejoin="round" d="M12 8H12.0001"/></g></symbol></svg>
+<header class="top">
+  <div class="tv"><svg class="i"><use href="#i-tv"/></svg><div><b id="tvName">Televisor</b><span id="tvStatus" class="st">Conectando…</span></div></div>
+  <button id="power" class="power" aria-label="Encender o apagar el televisor"><svg class="i"><use href="#i-power"/></svg></button>
+</header>
+<div id="install" class="install" hidden><span>Para usarlo como app: toca <b>Compartir</b> y luego <b>Agregar a inicio</b>.</span><button id="installX" aria-label="Cerrar">✕</button></div>
+<div id="banner" class="banner" hidden></div>
+
+<main>
+  <section class="tab on" id="tab-control" aria-label="Control">
+    <div class="row3">
+      <button class="key k" data-key="KEY_SOURCE"><svg class="i"><use href="#i-import"/></svg>Fuente</button>
+      <button class="key k" data-key="KEY_HOME"><svg class="i"><use href="#i-home"/></svg>Inicio</button>
+      <button class="key k" data-key="KEY_MENU"><svg class="i"><use href="#i-hamburger-menu"/></svg>Menú</button>
+    </div>
+    <div class="dpad k">
+      <button class="dir up" data-key="KEY_UP" data-repeat aria-label="Arriba"><svg class="i"><use href="#i-alt-arrow-up"/></svg></button>
+      <button class="dir left" data-key="KEY_LEFT" data-repeat aria-label="Izquierda"><svg class="i"><use href="#i-alt-arrow-left"/></svg></button>
+      <button class="dir right" data-key="KEY_RIGHT" data-repeat aria-label="Derecha"><svg class="i"><use href="#i-alt-arrow-right"/></svg></button>
+      <button class="dir down" data-key="KEY_DOWN" data-repeat aria-label="Abajo"><svg class="i"><use href="#i-alt-arrow-down"/></svg></button>
+      <button class="okb" data-key="KEY_ENTER">OK</button>
+    </div>
+    <div class="row3">
+      <button class="key k" data-key="KEY_RETURN"><svg class="i"><use href="#i-undo-left"/></svg>Atrás</button>
+      <button class="key k" data-key="KEY_MUTE"><svg class="i"><use href="#i-volume-cross"/></svg>Silencio</button>
+      <button class="key k" data-key="KEY_INFO"><svg class="i"><use href="#i-info-circle"/></svg>Info</button>
+    </div>
+    <div class="lower k">
+      <div class="rk"><button data-key="KEY_VOLUP" data-repeat aria-label="Subir volumen">+</button><span>VOL</span><button data-key="KEY_VOLDOWN" data-repeat aria-label="Bajar volumen">−</button></div>
+      <div class="med">
+        <button data-key="KEY_REWIND" aria-label="Retroceder"><svg class="i"><use href="#i-rewind-back"/></svg></button>
+        <button data-key="KEY_FF" aria-label="Adelantar"><svg class="i"><use href="#i-rewind-forward"/></svg></button>
+        <button data-key="KEY_PLAY" aria-label="Reproducir"><svg class="i"><use href="#i-play"/></svg></button>
+        <button data-key="KEY_PAUSE" aria-label="Pausa"><svg class="i"><use href="#i-pause"/></svg></button>
+      </div>
+      <div class="rk"><button data-key="KEY_CHUP" data-repeat aria-label="Canal siguiente">+</button><span>CH</span><button data-key="KEY_CHDOWN" data-repeat aria-label="Canal anterior">−</button></div>
+    </div>
+  </section>
+
+  <section class="tab top-align" id="tab-apps" aria-label="Apps">
+    <div class="head"><h2>Apps del televisor</h2><button class="ghost" id="reloadApps"><svg class="i"><use href="#i-refresh"/></svg>Actualizar</button></div>
+    <div class="apps k" id="apps"></div>
+    <p class="empty" id="appsEmpty">Las apps aparecen cuando el televisor está conectado.</p>
+  </section>
+
+  <section class="tab top-align" id="tab-text" aria-label="Teclado">
+    <div class="head"><h2>Escribir en el televisor</h2></div>
+    <p class="note">Abre primero un buscador o campo de texto en el televisor (por ejemplo, la búsqueda de YouTube) y escribe aquí.</p>
+    <p class="ime" id="ime">● El televisor tiene un campo de texto abierto</p>
+    <form id="textForm"><textarea id="text" placeholder="Escribe aquí…" enterkeyhint="send"></textarea></form>
+    <button class="primary" id="sendText">Enviar al televisor</button>
+    <div class="row3 k">
+      <button class="key" data-key="KEY_RETURN"><svg class="i"><use href="#i-undo-left"/></svg>Atrás</button>
+      <button class="key" data-key="KEY_ENTER"><svg class="i"><use href="#i-alt-arrow-right"/></svg>OK</button>
+      <button class="key" data-key="KEY_HOME"><svg class="i"><use href="#i-home"/></svg>Inicio</button>
+    </div>
+  </section>
+
+  <section class="tab top-align" id="tab-num" aria-label="Números">
+    <div class="pad k" id="pad"></div>
+    <p class="credit">Íconos: <a href="https://www.streamlinehq.com/icons/solar-linear">Solar Linear</a>, de 480 Design, licencia CC BY 4.0</p>
+  </section>
+</main>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" aria-selected="true" data-tab="control"><svg class="i"><use href="#i-tv"/></svg>Control</button>
+  <button role="tab" aria-selected="false" data-tab="apps"><svg class="i"><use href="#i-widget"/></svg>Apps</button>
+  <button role="tab" aria-selected="false" data-tab="text"><svg class="i"><use href="#i-keyboard"/></svg>Teclado</button>
+  <button role="tab" aria-selected="false" data-tab="num"><svg class="i"><use href="#i-hashtag"/></svg>Números</button>
+</nav>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+{
+  const $ = id => document.getElementById(id);
+  let ws = null, retry = 0, state = null, bridgeOk = false;
+
+  // ---------- Avisos ----------
+  let toastT;
+  function toast(msg) {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2800);
+  }
+
+  // ---------- Conexión con el puente ----------
+  function connect() {
+    try { ws && ws.close(); } catch (e) {}
+    ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.onopen = () => { retry = 0; bridgeOk = true; render(); };
+    ws.onmessage = e => {
+      const m = JSON.parse(e.data);
+      if (m.t === 'state') { state = m.tv; render(); }
+      else if (m.t === 'apps') renderApps(m.list || []);
+      else if (m.t === 'err' || m.t === 'info') toast(m.msg);
+    };
+    ws.onclose = () => {
+      bridgeOk = false; render();
+      setTimeout(connect, Math.min(5000, 700 * ++retry));
+    };
+  }
+  const send = o => { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; } toast('Sin conexión con el puente del PC'); return false; };
+
+  // ---------- Estado ----------
+  function setBanner(kind, html) {
+    const b = $('banner');
+    if (!html) { b.hidden = true; return; }
+    b.hidden = false; b.className = 'banner ' + (kind || ''); b.innerHTML = html;
+  }
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function render() {
+    const st = $('tvStatus');
+    const connected = bridgeOk && state && state.link === 'connected';
+    document.body.classList.toggle('off', !connected);
+    $('tvName').textContent = (state && (state.name || state.ip)) || 'Televisor';
+    $('ime').classList.toggle('on', !!(state && state.ime));
+    if (!bridgeOk) {
+      st.textContent = 'Sin puente'; st.className = 'st bad';
+      setBanner('bad', '<b>Sin conexión con el PC.</b> Verifica que el PC esté encendido, con Puente TV abierto, y que el iPhone esté en el mismo Wi‑Fi.');
+      return;
+    }
+    if (!state) return;
+    const off = state.power === 'off' || state.power === 'standby';
+    switch (state.link) {
+      case 'unconfigured':
+        st.textContent = 'Sin televisor'; st.className = 'st warn';
+        setBanner('warn', '<b>Elige tu televisor.</b> Enciéndelo y búscalo en tu Wi‑Fi.<button class="act" id="scanBtn">Buscar televisor</button><div class="found" id="found"></div>');
+        $('scanBtn').onclick = scan;
+        break;
+      case 'waiting':
+        st.textContent = 'Esperando permiso'; st.className = 'st warn';
+        setBanner('warn', '<b>Mira el televisor:</b> apareció un aviso para permitir <b>Control Remoto iPhone</b>. Elige <b>Permitir</b> con el control del televisor. Solo se pide una vez.');
+        break;
+      case 'denied':
+        st.textContent = 'Rechazado'; st.className = 'st bad';
+        setBanner('bad', '<b>El televisor rechazó la conexión.</b> En el televisor, busca en Ajustes la <b>Lista de dispositivos</b> (Administrador de conexión de dispositivos), permite <b>Control Remoto iPhone</b> y espera unos segundos.');
+        break;
+      case 'connecting':
+        st.textContent = 'Conectando…'; st.className = 'st warn'; setBanner();
+        break;
+      case 'offline':
+        st.textContent = off ? 'Apagado' : 'Sin respuesta'; st.className = 'st bad';
+        setBanner('', state.canWol
+          ? '<b>El televisor está apagado.</b> Toca el botón rojo para encenderlo.'
+          : '<b>El televisor no responde.</b> Enciéndelo con su control la primera vez; después podrás encenderlo desde aquí.');
+        break;
+      default:
+        st.textContent = state.power === 'standby' ? 'En reposo' : 'Conectado';
+        st.className = 'st ' + (state.power === 'standby' ? 'warn' : 'ok');
+        setBanner();
+    }
+  }
+
+  async function scan() {
+    const box = $('found'), btn = $('scanBtn');
+    btn.disabled = true; btn.textContent = 'Buscando… (unos segundos)'; box.innerHTML = '';
+    try {
+      const r = await fetch('/api/scan', { method: 'POST' });
+      const { found } = await r.json();
+      if (!found.length) box.innerHTML = '<p>No encontré televisores. Verifica que esté encendido y en el mismo Wi‑Fi que el PC.</p>';
+      found.forEach(f => {
+        const b = document.createElement('button');
+        b.innerHTML = `<b>${esc(f.name || 'Televisor Samsung')}</b><br>${esc(f.model)} · ${esc(f.ip)}`;
+        b.onclick = () => fetch('/api/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ip: f.ip }) });
+        box.appendChild(b);
+      });
+    } catch (e) { box.textContent = 'No se pudo buscar.'; }
+    btn.disabled = false; btn.textContent = 'Buscar otra vez';
+  }
+
+  // ---------- Teclas (mantener presionado repite) ----------
+  document.querySelectorAll('[data-key]').forEach(b => {
+    let timer = null, rep = null;
+    const stop = () => { clearTimeout(timer); clearInterval(rep); timer = rep = null; };
+    b.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      send({ t: 'key', k: b.dataset.key });
+      if (b.hasAttribute('data-repeat')) timer = setTimeout(() => { rep = setInterval(() => send({ t: 'key', k: b.dataset.key }), 140); }, 420);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => b.addEventListener(ev, stop));
+    b.addEventListener('contextmenu', e => e.preventDefault());
+  });
+  $('power').onclick = () => send({ t: 'power' });
+
+  // ---------- Pestañas ----------
+  document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
+    document.querySelectorAll('[data-tab]').forEach(x => x.setAttribute('aria-selected', x === b));
+    document.querySelectorAll('.tab').forEach(s => s.classList.toggle('on', s.id === 'tab-' + b.dataset.tab));
+  });
+
+  // ---------- Apps ----------
+  const palette = ['#e5484d', '#3e63dd', '#30a46c', '#f76b15', '#8e4ec6', '#0090ff', '#d6409f', '#12a594'];
+  function renderApps(list) {
+    const box = $('apps');
+    box.innerHTML = list.map((a, i) =>
+      `<button class="app" data-id="${esc(a.id)}"><i style="background:${palette[i % palette.length]}">${esc((a.name || '?').trim().charAt(0).toUpperCase())}</i>${esc(a.name)}</button>`).join('');
+    $('appsEmpty').style.display = list.length ? 'none' : '';
+    box.querySelectorAll('.app').forEach(b => b.onclick = () => { send({ t: 'app', id: b.dataset.id }); toast('Abriendo ' + b.textContent.trim().slice(1)); });
+  }
+  $('reloadApps').onclick = () => { send({ t: 'apps' }); toast('Pidiendo la lista al televisor…'); };
+
+  // ---------- Texto ----------
+  function sendText() {
+    const v = $('text').value;
+    if (!v.trim()) return;
+    if (send({ t: 'text', s: v })) { $('text').value = ''; toast('Texto enviado'); }
+  }
+  $('sendText').onclick = sendText;
+  $('text').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendText(); } });
+
+  // ---------- Números ----------
+  const pad = ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(n => [n, 'KEY_' + n])
+    .concat([['Guía', 'KEY_GUIDE', 'sm'], ['0', 'KEY_0'], ['Canal previo', 'KEY_PRECH', 'sm']]);
+  $('pad').innerHTML = pad.map(([l, k, c]) => `<button class="num ${c || ''}" data-key="${k}">${l}</button>`).join('');
+  $('pad').querySelectorAll('[data-key]').forEach(b => b.addEventListener('pointerdown', e => { e.preventDefault(); send({ t: 'key', k: b.dataset.key }); }));
+
+  // ---------- Sugerencia de instalar ----------
+  try {
+    if (!navigator.standalone && !matchMedia('(display-mode: standalone)').matches && !localStorage.getItem('installHint')) $('install').hidden = false;
+  } catch (e) {}
+  $('installX').onclick = () => { $('install').hidden = true; try { localStorage.setItem('installHint', '1'); } catch (e) {} };
+
+  connect();
+}
+</script>
+</body>
+</html>

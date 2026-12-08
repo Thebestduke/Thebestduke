@@ -1,0 +1,51 @@
+name: Compilar Puente TV
+
+on:
+  push:
+    paths:
+      - "puente-tv/**"
+      - ".github/workflows/puente-tv.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: puente-tv
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: puente-tv/go.mod
+          cache-dependency-path: puente-tv/go.sum
+
+      - name: Revisión
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          GOOS=windows go vet ./...
+
+      - name: Compilar para Windows
+        run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o PuenteTV.exe .
+
+      - name: Guardar ejecutable
+        uses: actions/upload-artifact@v4
+        with:
+          name: PuenteTV-exe
+          path: puente-tv/PuenteTV.exe
+
+      - name: Publicar en Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="puente-tv"
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" PuenteTV.exe \
+            --target "$GITHUB_SHA" \
+            --title "Puente TV para Windows (última versión)" \
+            --notes "Compilado desde ${GITHUB_REF_NAME} @ ${GITHUB_SHA::7}. Descarga PuenteTV.exe en el PC y ábrelo; las instrucciones aparecen en el navegador."

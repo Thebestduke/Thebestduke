@@ -2,6 +2,9 @@ name: Compilar APK
 
 on:
   push:
+    paths-ignore:
+      - "puente-tv/**"
+      - ".github/workflows/puente-tv.yml"
   workflow_dispatch:
 
 permissions:

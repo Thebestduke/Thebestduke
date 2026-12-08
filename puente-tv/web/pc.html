@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Puente TV</title>
+<link rel="icon" href="/icon.png">
+<style>
+/*
+VOICE: instrucciones claras para una configuración de una sola vez; tranquilo y preciso.
+IDEA: la tarjeta de emparejamiento que trae un aparato nuevo: el código QR grande y tres pasos.
+PICTURE: el código QR para el iPhone, a la derecha, ocupa la mitad de la primera pantalla.
+COLOUR and TYPE: blanco con grafito y el mismo azul del control; rojo solo para errores. Fuente del sistema.
+LAYOUT: dos columnas (televisor | iPhone) que se apilan en pantallas angostas; opciones al final.
+*/
+:root{color-scheme:light dark;--bg:light-dark(#f4f5f7,#0f1216);--card:light-dark(#fff,#181c22);--ink:light-dark(#14171c,#eef1f5);
+  --mute:light-dark(#5d6672,#97a0ac);--line:light-dark(#e3e6ea,#2a3039);--acc:#2f6fe4;--ok:#1f9d63;--warn:#b7791f;--bad:#d64535}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:clamp(20px,4vw,48px) max(4vw,16px)}
+header{display:flex;align-items:center;gap:14px;margin-bottom:24px}
+header img{width:48px;height:48px;border-radius:12px}
+h1{font-size:clamp(26px,3vw,36px);line-height:1.1;margin:0}
+.sub{color:var(--mute);margin:2px 0 0}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
+h2{font-size:19px;margin:0 0 12px}
+.status{display:flex;align-items:center;gap:10px;font-weight:600;font-size:17px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--mute);flex:none}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+.detail{color:var(--mute);margin:6px 0 14px}
+.help{background:light-dark(#f1f5fe,#1b2433);border-radius:12px;padding:12px 14px;font-size:15px;margin:10px 0}
+.help.bad{background:light-dark(#fdf0ee,#2f1e1e)}
+button,.btn{font:inherit;min-height:44px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button:focus-visible,input:focus-visible{outline:3px solid color-mix(in srgb,var(--acc) 50%,transparent);outline-offset:2px}
+.found{display:grid;gap:8px;margin:12px 0}
+.found button{text-align:left;padding:10px 14px;height:auto}
+.found small{color:var(--mute)}
+.manual{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.manual input{flex:1;min-width:160px;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 12px;font:inherit;font-size:16px}
+.qr{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+.qr img{width:min(260px,100%);aspect-ratio:1;border-radius:14px;background:#fff;padding:10px;border:1px solid var(--line)}
+.url{font:600 18px/1.3 ui-monospace,Consolas,monospace;word-break:break-all;color:var(--acc)}
+ol{padding-left:20px;margin:8px 0 0}ol li{margin:6px 0}
+.opts{margin-top:20px;display:grid;gap:14px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.switch{display:flex;align-items:center;gap:10px;cursor:pointer}
+.switch input{width:22px;height:22px}
+.tips{color:var(--mute);font-size:15px}
+.tips b{color:var(--ink)}
+.err{color:var(--bad);min-height:1.4em}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img src="/icon.png" alt="">
+    <div><h1>Puente TV está funcionando</h1><p class="sub">Deja esta ventana del navegador cerrada o abierta: el puente sigue activo mientras el PC esté encendido.</p></div>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>1. Tu televisor</h2>
+      <div class="status"><span class="dot" id="dot"></span><span id="status">Cargando…</span></div>
+      <p class="detail" id="detail"></p>
+      <div id="help"></div>
+      <div class="row"><button class="primary" id="scan">Buscar televisores</button></div>
+      <div class="found" id="found"></div>
+      <div class="manual">
+        <input id="ip" placeholder="O escribe la IP del televisor, ej. 192.168.1.40" inputmode="decimal">
+        <button id="useIp">Usar esta IP</button>
+      </div>
+      <p class="err" id="err"></p>
+    </section>
+
+    <section class="card">
+      <h2>2. Tu iPhone</h2>
+      <div class="qr">
+        <img id="qr" src="/qr.png" alt="Código QR con la dirección del control remoto">
+        <div>
+          <p class="url" id="url"></p>
+          <ol>
+            <li>Conecta el iPhone al <b>mismo Wi‑Fi</b> que este PC.</li>
+            <li>Abre la <b>Cámara</b> y apunta al código; toca el enlace.</li>
+            <li>En Safari toca <b>Compartir</b> › <b>Agregar a inicio</b>.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="card opts">
+    <h2>Opciones</h2>
+    <div class="row" id="autoRow">
+      <label class="switch"><input type="checkbox" id="auto"> Iniciar Puente TV con Windows (sin abrir esta página)</label>
+    </div>
+    <div class="row">
+      <span class="tips">Para apagar el puente por completo:</span>
+      <button id="quit">Detener Puente TV</button>
+    </div>
+    <div class="tips">
+      <p><b>Encender el televisor desde el iPhone:</b> en el televisor activa la opción de encendido por red. Según el año del modelo se llama <b>Encender con dispositivo móvil</b> y suele estar en Ajustes › General › Red › Configuración experta.</p>
+      <p><b>Si el iPhone no abre la dirección:</b> cuando Windows pregunte, permite el acceso de Puente TV a redes privadas. Revisa también que la red Wi‑Fi del PC esté marcada como privada.</p>
+      <p><b>Privacidad:</b> el puente solo funciona dentro de tu red; no envía nada a internet.</p>
+    </div>
+  </section>
+</div>
+
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const texts = {
+    unconfigured: ['warn', 'Aún no hay televisor elegido', 'Enciende el televisor y toca Buscar televisores.'],
+    connecting: ['warn', 'Conectando…', ''],
+    waiting: ['warn', 'Acepta el aviso en el televisor', 'En la pantalla del televisor apareció un aviso para permitir Control Remoto iPhone. Elige Permitir con su control. Solo se pide una vez.'],
+    connected: ['ok', 'Conectado', ''],
+    denied: ['bad', 'El televisor rechazó la conexión', 'En el televisor busca en Ajustes la Lista de dispositivos (Administrador de conexión de dispositivos) y permite Control Remoto iPhone.'],
+    offline: ['bad', 'El televisor no responde', 'Puede estar apagado o en otra red Wi‑Fi.'],
+  };
+  let lastQrUrl = '';
+
+  async function refresh() {
+    try {
+      const s = await (await fetch('/api/status', { cache: 'no-store' })).json();
+      const tv = s.tv, [kind, title, help] = texts[tv.link] || ['warn', tv.link, ''];
+      $('dot').className = 'dot ' + kind;
+      $('status').textContent = tv.link === 'connected' && tv.power === 'standby' ? 'Conectado (en reposo)' : title;
+      $('detail').textContent = tv.ip ? [tv.name, tv.model, tv.ip].filter(Boolean).join(' · ') : '';
+      $('help').innerHTML = help ? `<div class="help ${kind === 'bad' ? 'bad' : ''}">${esc(help)}</div>` : '';
+      $('url').textContent = s.url;
+      if (s.url !== lastQrUrl) { $('qr').src = '/qr.png?u=' + encodeURIComponent(s.url); lastQrUrl = s.url; }
+      $('autoRow').style.display = s.autostartSupported ? '' : 'none';
+      $('auto').checked = s.autostart;
+    } catch (e) {
+      $('dot').className = 'dot bad'; $('status').textContent = 'El puente está detenido'; $('detail').textContent = 'Vuelve a abrir PuenteTV.exe.';
+    }
+  }
+
+  async function select(ip) {
+    $('err').textContent = '';
+    const r = await fetch('/api/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ip }) });
+    if (!r.ok) $('err').textContent = await r.text(); else { $('found').innerHTML = ''; refresh(); }
+  }
+
+  $('scan').onclick = async () => {
+    const b = $('scan'); b.disabled = true; b.textContent = 'Buscando… (unos segundos)'; $('found').innerHTML = ''; $('err').textContent = '';
+    try {
+      const { found } = await (await fetch('/api/scan', { method: 'POST' })).json();
+      if (!found.length) $('err').textContent = 'No encontré televisores. Verifica que esté encendido y conectado al mismo router que el PC.';
+      $('found').innerHTML = found.map(f => `<button data-ip="${esc(f.ip)}"><b>${esc(f.name || 'Televisor Samsung')}</b><br><small>${esc(f.model)} · ${esc(f.ip)}</small></button>`).join('');
+      $('found').querySelectorAll('button').forEach(x => x.onclick = () => select(x.dataset.ip));
+    } catch (e) { $('err').textContent = 'No se pudo buscar.'; }
+    b.disabled = false; b.textContent = 'Buscar otra vez';
+  };
+  $('useIp').onclick = () => select($('ip').value.trim());
+  $('auto').onchange = async e => {
+    const r = await fetch('/api/autostart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: e.target.checked }) });
+    if (!r.ok) $('err').textContent = 'No se pudo cambiar el inicio automático: ' + await r.text();
+    refresh();
+  };
+  $('quit').onclick = async () => {
+    await fetch('/api/quit', { method: 'POST' }).catch(() => {});
+    document.body.innerHTML = '<div class="wrap"><h1>Puente TV se detuvo</h1><p class="sub">Para volver a usar el control desde el iPhone, abre de nuevo PuenteTV.exe.</p></div>';
+  };
+
+  refresh();
+  setInterval(refresh, 2000);
+}
+</script>
+</body>
+</html>
