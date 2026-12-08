@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Convertidor MP3</title>
+<meta name="claude:search" content="Convertidor privado de video y audio a MP3 que funciona dentro del navegador, sin enviar archivos a ningún servidor. Se importan videos o audios del teléfono, se recorta el fragmento sobre la forma de onda, se ajustan volumen, fundidos, canales y calidad, y se guarda el MP3 con título y artista. También une varios archivos en un solo MP3. Parecido a un extractor de audio o editor de tonos.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: herramienta de trabajo, directa, sin adornos.
+   IDEA: la etiqueta de una cinta de estudio: franja de color, pista con su forma de onda y marcas de corte.
+   PICTURE: la forma de onda grande del archivo, con la zona elegida en rojo.
+   COLOUR and TYPE: blanco, tinta casi negra, rojo grabación #d7263d, grafito #3a3f47; Archivo 800 + Inter.
+   LAYOUT: franja roja con título y botón de importar; debajo, pista y controles en una columna; cola a la derecha en pantallas anchas. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121316);--ink:light-dark(#16171a,#eeeff1);--soft:light-dark(#5b6069,#a3a8b1);--line:light-dark(#e3e5e9,#2b2e34);--panel:light-dark(#f4f5f7,#1b1d21);--red:#d7263d;--redk:light-dark(#b01a2f,#ff5a6e);--gr:light-dark(#3a3f47,#c9ccd2)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Archivo,Inter,sans-serif;margin:0;line-height:1.05;text-wrap:balance}
+.top{background:var(--red);color:#fff;padding:clamp(22px,4vw,44px) max(5vw,16px) clamp(20px,3vw,32px)}
+.top h1{font-size:clamp(32px,6vw,52px);font-weight:800}
+.top p{margin:8px 0 18px;max-width:62ch;opacity:.92}
+.pick{display:inline-flex;align-items:center;gap:10px;background:#fff;color:#16171a;font:700 17px Archivo,sans-serif;padding:0 22px;min-height:48px;border-radius:999px;cursor:pointer;border:0}
+.pick:focus-within,button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.top .pick:focus-within{outline-color:#fff}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:28px;max-width:1240px;margin:0 auto;padding:28px max(5vw,16px) 40px}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}}
+h2{font-size:22px;font-weight:700;margin-bottom:12px}
+.fig{position:relative;height:180px;background:var(--panel);border-radius:10px;overflow:hidden;touch-action:none;cursor:pointer}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.empty{display:grid;place-items:center;height:100%;color:var(--soft);text-align:center;padding:16px}
+.times{display:flex;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums;color:var(--soft);font-size:14px;margin:8px 0 4px;flex-wrap:wrap}
+.times b{color:var(--ink);font-weight:600}
+.rng{display:grid;gap:4px}
+input[type=range]{width:100%;height:32px;accent-color:var(--red)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px 18px;margin-top:18px}
+label{display:grid;gap:4px;font-size:14px;color:var(--soft)}
+input[type=text],input[type=number],select{font:16px Inter,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 10px;width:100%}
+.chk{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:15px;min-height:44px}
+.chk input{width:22px;height:22px;accent-color:var(--red)}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
+button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.main{background:var(--red);border-color:var(--red);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+.bar{height:8px;background:var(--panel);border-radius:9px;overflow:hidden;margin-top:16px}
+.bar i{display:block;height:100%;width:0;background:var(--red);transition:width .15s}
+.msg{min-height:1.5em;margin-top:8px;font-size:15px;color:var(--soft)}
+.msg.err{color:var(--redk)}
+.out{margin-top:18px;padding:16px;border:1px solid var(--line);border-radius:10px;display:none}
+.out audio{width:100%;margin:8px 0}
+.q{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.q li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.q li.on{border-color:var(--red);box-shadow:inset 4px 0 0 var(--red)}
+.q .n{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.q .d{font-size:13px;color:var(--soft);white-space:nowrap}
+.q button{min-height:36px;padding:0 10px;font-size:14px}
+aside .row{margin-top:12px}
+.note{font-size:14px;color:var(--soft);border-top:1px solid var(--line);margin-top:22px;padding-top:14px}
+.note p{margin:0 0 8px}
+@media(prefers-reduced-motion:reduce){.bar i{transition:none}}
+</style>
+<script src="lame.min.js"></script>
+</head>
+<body>
+<header class="top">
+  <h1>Convertidor MP3</h1>
+  <p>Convierte videos y audios del teléfono a MP3. Todo ocurre en este navegador: los archivos no salen del dispositivo.</p>
+  <label class="pick" id="pickLbl">+ Importar archivos<input id="file" type="file" accept="video/*,audio/*,.mp4,.mov,.m4a,.mp3,.wav,.aac,.ogg,.webm,.flac" multiple></label>
+</header>
+
+<div class="wrap">
+  <main>
+    <h2 id="cur">Ningún archivo seleccionado</h2>
+    <div class="fig" id="fig"><canvas id="cv"></canvas><div class="empty" id="emp">Importa un video o un audio desde Fotos, Archivos u otra app.</div></div>
+    <div class="times"><span>Inicio <b id="tS">0:00.0</b></span><span>Duración del corte <b id="tD">0:00.0</b></span><span>Fin <b id="tE">0:00.0</b></span></div>
+    <div class="rng">
+      <input type="range" id="rS" min="0" max="0" step="0.1" value="0" aria-label="Inicio del corte">
+      <input type="range" id="rE" min="0" max="0" step="0.1" value="0" aria-label="Fin del corte">
+    </div>
+
+    <div class="grid">
+      <label>Título<input type="text" id="title" autocomplete="off"></label>
+      <label>Artista<input type="text" id="artist" autocomplete="off"></label>
+      <label>Calidad
+        <select id="kbps"><option value="96">96 kbps (voz)</option><option value="128">128 kbps</option><option value="192" selected>192 kbps</option><option value="256">256 kbps</option><option value="320">320 kbps (máxima)</option></select>
+      </label>
+      <label>Canales
+        <select id="ch"><option value="2">Estéreo</option><option value="1">Mono</option></select>
+      </label>
+      <label>Volumen (dB)<input type="number" id="gain" value="0" min="-20" max="20" step="1" inputmode="decimal"></label>
+      <label>Fundido de entrada (s)<input type="number" id="fi" value="0" min="0" max="30" step="0.5" inputmode="decimal"></label>
+      <label>Fundido de salida (s)<input type="number" id="fo" value="0" min="0" max="30" step="0.5" inputmode="decimal"></label>
+      <label class="chk"><input type="checkbox" id="norm"> Normalizar volumen</label>
+    </div>
+
+    <div class="row">
+      <button id="play" disabled>▶ Escuchar corte</button>
+      <button class="main" id="go" disabled>Convertir a MP3</button>
+      <button id="join" disabled>Unir todos en un MP3</button>
+    </div>
+    <div class="bar"><i id="prog"></i></div>
+    <div class="msg" id="msg" role="status"></div>
+
+    <div class="out" id="out">
+      <strong id="oName"></strong>
+      <audio id="oAudio" controls></audio>
+      <div class="msg" id="oInfo"></div>
+      <div class="row"><button class="main" id="save">Guardar MP3</button></div>
+    </div>
+  </main>
+
+  <aside>
+    <h2>Archivos</h2>
+    <ul class="q" id="q"><li style="cursor:default"><span class="d">La lista está vacía.</span></li></ul>
+    <div class="note">
+      <p>Fuentes admitidas: videos y audios guardados en el teléfono (MP4, MOV, M4A, MP3, WAV, AAC). Para un enlace directo a un archivo, ábrelo primero en Safari, descárgalo y luego impórtalo aquí.</p>
+      <p>Los archivos muy grandes, de más de unos 300 MB, pueden agotar la memoria del teléfono.</p>
+      <p>Codificación MP3 con LAME (<a href="https://lame.sourceforge.io/">lame.sourceforge.io</a>), mediante lamejs, bajo licencia LGPL.</p>
+    </div>
+  </aside>
+</div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const items = []; let cur = null, ctx = null, src = null, mp3Blob = null, mp3Name = '', url = null, dl = null;
+
+const fmt = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(1).padStart(4, '0'); };
+const esc = t => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const base = n => n.replace(/\.[^.]+$/, '');
+const say = (t, err) => { $('msg').textContent = t; $('msg').className = 'msg' + (err ? ' err' : ''); };
+const prog = p => { $('prog').style.width = Math.round(p * 100) + '%'; };
+const tick = () => new Promise(r => setTimeout(r, 0));
+const audioCtx = () => ctx || (ctx = new (window.AudioContext || window.webkitAudioContext)());
+
+function decode(buf) {
+  const c = audioCtx();
+  return new Promise((ok, no) => { const p = c.decodeAudioData(buf, ok, no); if (p && p.then) p.then(ok, no); });
+}
+
+async function addFiles(list) {
+  for (const f of list) {
+    say('Leyendo ' + f.name + '…');
+    try {
+      const b = await decode(await f.arrayBuffer());
+      const it = { name: f.name, buf: b, s: 0, e: b.duration, title: base(f.name), artist: '', peaks: null };
+      items.push(it); renderQ(); select(it);
+      say('');
+    } catch (e) {
+      say('No se pudo leer el audio de ' + f.name + '. Puede que el archivo no tenga pista de audio o que su formato no lo admita este navegador.', true);
+    }
+  }
+}
+
+function renderQ() {
+  const q = $('q');
+  if (!items.length) { q.innerHTML = '<li style="cursor:default"><span class="d">La lista está vacía.</span></li>'; }
+  else q.innerHTML = items.map((it, i) => '<li data-i="' + i + '" class="' + (it === cur ? 'on' : '') + '"><span class="n">' + esc(it.name) + '</span><button data-del="' + i + '" aria-label="Quitar">Quitar</button><span class="d">' + fmt(it.e - it.s) + ' de ' + fmt(it.buf.duration) + '</span></li>').join('');
+  $('join').disabled = items.length < 2;
+}
+
+function select(it) {
+  stop(); cur = it;
+  const on = !!it;
+  for (const k of ['play', 'go']) $(k).disabled = !on;
+  $('emp').style.display = on ? 'none' : '';
+  $('cur').textContent = on ? it.name : 'Ningún archivo seleccionado';
+  if (on) {
+    const d = it.buf.duration;
+    for (const r of [$('rS'), $('rE')]) r.max = d.toFixed(1);
+    $('rS').value = it.s; $('rE').value = it.e;
+    $('title').value = it.title; $('artist').value = it.artist;
+  }
+  renderQ(); draw(); times();
+}
+
+function peaksOf(it, n) {
+  if (it.peaks && it.peaks.length === n) return it.peaks;
+  const d = it.buf.getChannelData(0), step = Math.max(1, Math.floor(d.length / n)), p = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let m = 0; const o = i * step; for (let j = 0; j < step; j += 4) { const v = Math.abs(d[o + j] || 0); if (v > m) m = v; } p[i] = m; }
+  return (it.peaks = p);
+}
+
+function draw() {
+  const cv = $('cv'), W = cv.clientWidth, H = cv.clientHeight, r = window.devicePixelRatio || 1;
+  cv.width = W * r; cv.height = H * r;
+  const g = cv.getContext('2d'); g.scale(r, r); g.clearRect(0, 0, W, H);
+  if (!cur || !W) return;
+  const n = Math.floor(W / 3), p = peaksOf(cur, n), d = cur.buf.duration;
+  const xs = cur.s / d * W, xe = cur.e / d * W, cs = getComputedStyle(document.documentElement);
+  const red = '#d7263d', dim = cs.getPropertyValue('--soft').trim() || '#888';
+  g.fillStyle = 'rgba(215,38,61,.10)'; g.fillRect(xs, 0, xe - xs, H);
+  for (let i = 0; i < n; i++) {
+    const x = i * 3, h = Math.max(1.5, p[i] * (H - 16));
+    g.fillStyle = x >= xs && x <= xe ? red : dim; g.globalAlpha = x >= xs && x <= xe ? 1 : .45;
+    g.fillRect(x, (H - h) / 2, 2, h);
+  }
+  g.globalAlpha = 1; g.fillStyle = red; g.fillRect(xs - 1, 0, 2, H); g.fillRect(xe - 1, 0, 2, H);
+}
+const ro = new ResizeObserver(draw); ro.observe($('fig'));
+
+function times() {
+  const s = cur ? cur.s : 0, e = cur ? cur.e : 0;
+  $('tS').textContent = fmt(s); $('tE').textContent = fmt(e); $('tD').textContent = fmt(e - s);
+}
+
+function setRange(which, v) {
+  if (!cur) return;
+  const d = cur.buf.duration; v = Math.min(d, Math.max(0, v));
+  if (which === 's') cur.s = Math.min(v, cur.e - 0.1); else cur.e = Math.max(v, cur.s + 0.1);
+  cur.s = Math.max(0, cur.s); cur.e = Math.min(d, cur.e);
+  $('rS').value = cur.s; $('rE').value = cur.e; times(); draw(); renderQ();
+}
+
+function opts() {
+  const num = (id, def) => { const v = parseFloat($(id).value); return isFinite(v) ? v : def; };
+  return { kbps: +$('kbps').value, ch: +$('ch').value, gain: num('gain', 0), fi: Math.max(0, num('fi', 0)), fo: Math.max(0, num('fo', 0)), norm: $('norm').checked };
+}
+
+// Corta, aplica volumen y fundidos; devuelve los canales en Float32.
+function segment(it, o, sr) {
+  const b = it.buf, a = Math.floor(it.s * b.sampleRate), z = Math.floor(it.e * b.sampleRate);
+  const ratio = b.sampleRate / sr, len = Math.floor((z - a) / ratio), out = [];
+  const srcCh = [b.getChannelData(0), b.numberOfChannels > 1 ? b.getChannelData(1) : b.getChannelData(0)];
+  for (let c = 0; c < 2; c++) {
+    const s = srcCh[c], d = new Float32Array(len);
+    for (let i = 0; i < len; i++) d[i] = s[a + Math.floor(i * ratio)] || 0;
+    out.push(d);
+  }
+  return out;
+}
+
+function finish(chs, o, sr) {
+  let [L, R] = chs; const len = L.length;
+  if (o.ch === 1) { const m = new Float32Array(len); for (let i = 0; i < len; i++) m[i] = (L[i] + R[i]) / 2; L = R = m; }
+  let g = Math.pow(10, o.gain / 20);
+  if (o.norm) { let pk = 0; for (let i = 0; i < len; i++) { pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i])); } if (pk > 0) g = 0.98 / pk; }
+  const fi = Math.floor(o.fi * sr), fo = Math.floor(o.fo * sr);
+  const apply = A => { for (let i = 0; i < len; i++) { let k = g; if (i < fi) k *= i / fi; if (i > len - fo) k *= (len - i) / fo; A[i] *= k; } };
+  apply(L); if (R !== L) apply(R);
+  return o.ch === 1 ? [L] : [L, R];
+}
+
+const toI16 = (f, a, n) => { const o = new Int16Array(n); for (let i = 0; i < n; i++) { const v = Math.max(-1, Math.min(1, f[a + i] || 0)); o[i] = v < 0 ? v * 0x8000 : v * 0x7fff; } return o; };
+
+async function encode(chs, sr, kbps) {
+  const enc = new lamejs.Mp3Encoder(chs.length, sr, kbps), parts = [], len = chs[0].length, blk = 1152;
+  for (let i = 0, k = 0; i < len; i += blk, k++) {
+    const n = Math.min(blk, len - i), l = toI16(chs[0], i, n);
+    const out = chs.length > 1 ? enc.encodeBuffer(l, toI16(chs[1], i, n)) : enc.encodeBuffer(l);
+    if (out.length) parts.push(out);
+    if (k % 200 === 0) { prog(i / len); await tick(); }
+  }
+  const f = enc.flush(); if (f.length) parts.push(f);
+  prog(1); return parts;
+}
+
+function id3(title, artist) {
+  const frame = (id, txt) => {
+    if (!txt) return null;
+    const body = new Uint8Array(3 + txt.length * 2); body[0] = 1; body[1] = 0xff; body[2] = 0xfe;
+    for (let i = 0; i < txt.length; i++) { const c = txt.charCodeAt(i); body[3 + i * 2] = c & 255; body[4 + i * 2] = c >> 8; }
+    const h = new Uint8Array(10); for (let i = 0; i < 4; i++) h[i] = id.charCodeAt(i);
+    const s = body.length; h[4] = s >>> 24; h[5] = (s >> 16) & 255; h[6] = (s >> 8) & 255; h[7] = s & 255;
+    return [h, body];
+  };
+  const fr = [frame('TIT2', title), frame('TPE1', artist), frame('TSSE', 'LAME (lamejs)')].filter(Boolean).flat();
+  const size = fr.reduce((t, x) => t + x.length, 0), hd = new Uint8Array(10);
+  hd.set([0x49, 0x44, 0x33, 3, 0, 0, (size >> 21) & 127, (size >> 14) & 127, (size >> 7) & 127, size & 127]);
+  return [hd, ...fr];
+}
+
+async function convert(list, name, title, artist) {
+  const o = opts(), btns = ['go', 'join', 'play'].map($);
+  btns.forEach(b => b.disabled = true); $('out').style.display = 'none'; prog(0);
+  say('Convirtiendo…');
+  try {
+    await tick();
+    const sr = list.map(it => it.buf.sampleRate).reduce((a, b) => Math.max(a, b));
+    const segs = list.map(it => segment(it, o, sr));
+    const total = segs.reduce((t, s) => t + s[0].length, 0), L = new Float32Array(total), R = new Float32Array(total);
+    let p = 0; for (const s of segs) { L.set(s[0], p); R.set(s[1], p); p += s[0].length; }
+    const chs = finish([L, R], o, sr), t0 = performance.now();
+    const parts = await encode(chs, sr, o.kbps);
+    mp3Blob = new Blob([...id3(title, artist), ...parts], { type: 'audio/mpeg' });
+    mp3Name = (name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'audio') + '.mp3';
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(mp3Blob);
+    $('oAudio').src = url; $('oName').textContent = mp3Name;
+    $('oInfo').textContent = fmt(total / sr) + ' · ' + o.kbps + ' kbps · ' + (o.ch === 1 ? 'mono' : 'estéreo') + ' · ' + (mp3Blob.size / 1048576).toFixed(2) + ' MB · ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s de codificación';
+    $('out').style.display = 'block';
+    $('save').disabled = !dl;
+    say(dl ? 'Listo. Escúchalo y pulsa Guardar MP3.' : 'Listo. Esta vista no permite guardar archivos; ábrela en claude.ai para guardarlo.');
+  } catch (e) {
+    say('La conversión falló: ' + (e && e.message ? e.message : e), true);
+  }
+  btns.forEach(b => b.disabled = false); $('join').disabled = items.length < 2; if (!cur) { $('go').disabled = $('play').disabled = true; }
+}
+
+function stop() { if (src) { try { src.stop(); } catch (e) {} src = null; } $('play').textContent = '▶ Escuchar corte'; }
+
+$('file').addEventListener('change', e => { addFiles([...e.target.files]); e.target.value = ''; });
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.length) addFiles([...e.dataTransfer.files]); });
+
+$('rS').addEventListener('input', e => setRange('s', +e.target.value));
+$('rE').addEventListener('input', e => setRange('e', +e.target.value));
+$('fig').addEventListener('pointerdown', e => {
+  if (!cur) return;
+  const r = $('fig').getBoundingClientRect(), t = (e.clientX - r.left) / r.width * cur.buf.duration;
+  setRange(Math.abs(t - cur.s) < Math.abs(t - cur.e) ? 's' : 'e', t);
+});
+$('title').addEventListener('input', e => { if (cur) cur.title = e.target.value; });
+$('artist').addEventListener('input', e => { if (cur) cur.artist = e.target.value; });
+
+$('q').addEventListener('click', e => {
+  const del = e.target.closest('[data-del]');
+  if (del) { const i = +del.dataset.del, it = items.splice(i, 1)[0]; if (it === cur) select(items[0] || null); else renderQ(); return; }
+  const li = e.target.closest('li[data-i]'); if (li) select(items[+li.dataset.i]);
+});
+
+$('play').addEventListener('click', async () => {
+  if (src) return stop();
+  if (!cur) return;
+  const c = audioCtx(); try { await c.resume(); } catch (e) {}
+  const o = opts(), g = c.createGain(); g.gain.value = Math.pow(10, o.gain / 20);
+  src = c.createBufferSource(); src.buffer = cur.buf; src.connect(g).connect(c.destination);
+  src.onended = stop; src.start(0, cur.s, cur.e - cur.s);
+  $('play').textContent = '■ Detener';
+});
+
+$('go').addEventListener('click', () => { if (cur) { stop(); convert([cur], cur.title || base(cur.name), cur.title, cur.artist); } });
+$('join').addEventListener('click', () => { stop(); const t = $('title').value || 'Unión'; convert(items.slice(), t + ' (unión)', t, $('artist').value); });
+
+$('save').addEventListener('click', async () => {
+  if (!dl || !mp3Blob) return;
+  try { await dl.save({ filename: mp3Name, data: mp3Blob }); say('Guardado: ' + mp3Name); }
+  catch (e) {
+    const c = e && e.code;
+    if (c === 'declined') say('Guardado cancelado.');
+    else if (c === 'rate_limited') say('Hay una confirmación abierta. Inténtalo de nuevo en un momento.', true);
+    else if (c === 'host_unavailable') say('Esta app no puede guardar archivos. Abre la página en un navegador para guardarlo.', true);
+    else { say('No se pudo guardar el archivo en esta vista.', true); }
+  }
+});
+
+if (typeof lamejs === 'undefined') say('No se cargó el codificador MP3. Recarga la página.', true);
+if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { dl = d; if (mp3Blob) $('save').disabled = !dl; }).catch(() => {});
+}
+</script>
+</body>
+</html>
