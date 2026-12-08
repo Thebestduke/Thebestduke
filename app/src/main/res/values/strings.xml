@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Control Remoto</string>
+    <string name="accessibility_label">Control Remoto: toques y botones</string>
+    <string name="accessibility_description">Permite que el celular controlador ejecute toques, deslizamientos, botones del sistema y escritura de texto en este equipo. Solo actúa cuando el servidor está encendido y el controlador ingresó el PIN correcto.</string>
+</resources>
